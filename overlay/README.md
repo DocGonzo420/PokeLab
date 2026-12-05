@@ -1,0 +1,32 @@
+# Poke Lab Live
+
+An Android app that sits on top of a live stream (like a Whatnot auction) and shows the market value of the Pokemon card, graded slab or sealed product on screen, a moment after it appears.
+
+## Install
+
+Open https://github.com/DocGonzo420/PokeLab/releases/tag/live-app on your Android phone, tap **PokeLabLive.apk**, and allow your browser to install apps when Android asks. Each new build installs over the old one.
+
+## How it works
+
+1. **Reading the screen.** Android's screen capture (MediaProjection) copies the screen a few times a second. Only the part inside the scan box is used. You choose where the box sits.
+2. **Reading the words.** Google's ML Kit text recognizer runs on the phone (no internet, usually 50 to 200 ms) and reads the words in the box: a card's collector number (`120/084`, `TG12/TG30`, Japanese `010/187`), a slab label (`PSA`, `GEM MT 10`, `#120`, the card name) or a box's name (`Elite Trainer Box`, `Booster Bundle`).
+3. **Matching.** The number is looked up in the price file; when several cards share a number, the name and set on screen decide. A slab label is matched by its `#number` and name. Sealed product is matched by set name and product type. If only a name is readable, the card shows the price range across that card's printings.
+4. **Prices.** A GitHub Action (`.github/workflows/live-app.yml`) builds `pokeprices.tsv.gz` twice a day and publishes it to the `price-data` release. The app downloads it once a day and keeps it in memory, so a lookup is instant and needs no internet during an auction.
+
+## Price sources
+
+| Source | What | How |
+| --- | --- | --- |
+| TCGplayer | Market, low and mid for every English and Japanese card and sealed product, per printing | [tcgcsv.com](https://tcgcsv.com), a free daily copy of TCGplayer's price feed |
+| Cardmarket | Trend and 30-day average for English cards, in euros, shown in dollars | [Pokemon TCG API](https://pokemontcg.io) and the ECB rate from [Frankfurter](https://frankfurter.dev) |
+| PriceCharting (optional) | Graded prices (PSA, BGS, CGC, SGC, TAG) for slabs | PriceCharting's official API, with your own token (paid plan), looked up live once per slab |
+
+No free source publishes eBay sold prices or graded prices, so without a PriceCharting token a slab shows the raw card's price.
+
+## Build it yourself
+
+`gradle -p overlay assembleRelease` with JDK 17 and the Android SDK (platform 35). The APK is signed with `overlay/signing/pokelablive.jks`, a key made only so each build installs over the last; it isn't for the Play Store.
+
+`python3 overlay/tools/build_prices.py pokeprices.tsv.gz` builds the price file.
+
+Not affiliated with The Pokemon Company, Nintendo, TCGplayer, Cardmarket, PriceCharting or Whatnot.

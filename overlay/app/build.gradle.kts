@@ -1,0 +1,50 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+
+android {
+    namespace = "com.docgonzolabs.pokelablive"
+    compileSdk = 35
+
+    defaultConfig {
+        applicationId = "com.docgonzolabs.pokelablive"
+        minSdk = 26
+        targetSdk = 35
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
+    }
+
+    signingConfigs {
+        create("sideload") {
+            // A fixed key so each new APK installs over the last one.
+            // It's only for installing this app yourself, not for the Play Store.
+            storeFile = file("../signing/pokelablive.jks")
+            storePassword = "pokelablive"
+            keyAlias = "pokelablive"
+            keyPassword = "pokelablive"
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("sideload")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+}
+
+dependencies {
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.android.gms:play-services-tasks:18.2.0")
+}
