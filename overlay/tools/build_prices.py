@@ -26,7 +26,7 @@ TCGCSV = "https://tcgcsv.com/tcgplayer"
 
 def get_json(url, tries=4, pause=0.12, timeout=60):
     last = None
-    for i in range(tries):
+    for i in range(tries):  # noqa: B007
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "application/json"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -123,27 +123,33 @@ def cardmarket_map():
     """English Cardmarket prices keyed by name|number/printedTotal."""
     out = {}
     page = 1
+    total = None
+    fails = 0
     base = "https://api.pokemontcg.io/v2/cards"
-    while True:
+    while total is None or (page - 1) * 250 < total:
         q = urllib.parse.urlencode({"page": page, "pageSize": 250,
                                     "select": "name,number,set,cardmarket"})
         try:
-            data = get_json(f"{base}?{q}", tries=3, pause=0.5, timeout=120)
+            data = get_json(f"{base}?{q}", tries=5, pause=0.5, timeout=120)
+            fails = 0
         except Exception as e:  # noqa: BLE001
-            print("cardmarket stopped at page", page, e, file=sys.stderr)
-            break
-        cards = data.get("data") or []
-        for c in cards:
+            # This API is often slow; skip a page rather than lose the rest.
+            print("cardmarket skipped page", page, e, file=sys.stderr)
+            fails += 1
+            if fails >= 4 or total is None:
+                break
+            page += 1
+            continue
+        total = data.get("totalCount") or 0
+        for c in data.get("data") or []:
             cm = (c.get("cardmarket") or {}).get("prices") or {}
             if not cm:
                 continue
-            total = (c.get("set") or {}).get("printedTotal")
-            if not total:
+            printed = (c.get("set") or {}).get("printedTotal")
+            if not printed:
                 continue
-            key = norm_name(c.get("name", "")) + "|" + num_key(f"{c.get('number')}/{total}")
+            key = norm_name(c.get("name", "")) + "|" + num_key(f"{c.get('number')}/{printed}")
             out[key] = "|".join(money(cm.get(k)) for k in ("trendPrice", "avg7", "avg30", "lowPrice"))
-        if len(cards) < 250:
-            break
         page += 1
     print(f"cardmarket: {len(out)} cards", file=sys.stderr)
     return out

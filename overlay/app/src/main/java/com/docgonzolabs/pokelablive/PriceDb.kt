@@ -64,9 +64,14 @@ class PriceDb private constructor(
     init {
         for (p in products) {
             if (p.sealed) { sealed.add(p); continue }
-            val key = numKey(p.number) ?: continue
-            byNumber.getOrPut(key) { ArrayList(2) }.add(p)
-            byLocal.getOrPut(key.substringBefore('/')) { ArrayList(4) }.add(p)
+            val key = numKey(p.number)
+            if (key != null) {
+                byNumber.getOrPut(key) { ArrayList(2) }.add(p)
+                byLocal.getOrPut(key.substringBefore('/')) { ArrayList(4) }.add(p)
+            } else {
+                // Promos print a number with no set total, like 090.
+                numKey("${p.number}/1")?.let { byLocal.getOrPut(it.substringBefore('/')) { ArrayList(4) }.add(p) }
+            }
             for (w in p.nameWords.toSet()) {
                 if (w.length < 3 || w in COMMON) continue
                 byWord.getOrPut(w) { ArrayList(4) }.add(p)
