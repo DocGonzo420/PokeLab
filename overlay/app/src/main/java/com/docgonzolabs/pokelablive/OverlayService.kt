@@ -271,10 +271,10 @@ class OverlayService : Service() {
             return
         } else if (blackFrames >= 8) { blackFrames = 0; setStatus("Reading…") } else blackFrames = 0
 
-        // Same picture as last time: nothing new to read.
+        // Same picture as the last one read: nothing new to read.
         val prev = lastSig
-        lastSig = sig
         if (prev != null && pending == null && diff(prev, sig) < 3) return
+        lastSig = sig
 
         // Small text reads better a little bigger.
         val scale = if (crop.width < 1000) min(2f, 1200f / crop.width) else 1f
