@@ -1,0 +1,169 @@
+package com.docgonzolabs.pokelablive
+
+import android.content.Context
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.zip.GZIPInputStream
+
+/** One TCGplayer price row: a printing such as Holofoil or Reverse Holofoil. */
+class Price(val sub: String, val market: Double?, val low: Double?, val mid: Double?)
+
+class Product(
+    val lang: String,          // EN or JP
+    val id: Long,              // TCGplayer product id
+    val name: String,
+    val number: String,        // "120/084", empty for sealed
+    val rarity: String,
+    val setAbbr: String,
+    val setName: String,
+    val sealed: Boolean,
+    val prices: List<Price>,
+    val cardmarket: DoubleArray?, // euros: trend, avg7, avg30, low (NaN when missing)
+    val url: String,
+) {
+    /** Lower-case words of the name, without TCGplayer's extras. */
+    val nameWords: List<String> by lazy { words(baseName(name)) }
+
+    /** The printing to lead with: holo first, then normal, then the dearest. */
+    val mainPrice: Price? by lazy {
+        val order = listOf("Holofoil", "Normal", "1st Edition Holofoil", "Unlimited Holofoil", "1st Edition")
+        order.firstNotNullOfOrNull { o -> prices.firstOrNull { it.sub == o && (it.market ?: it.mid) != null } }
+            ?: prices.maxByOrNull { it.market ?: it.mid ?: 0.0 }
+    }
+
+    val bestMarket: Double get() = mainPrice?.market ?: mainPrice?.mid ?: 0.0
+
+    companion object {
+        fun baseName(n: String): String =
+            n.replace(Regex("\\s*\\(.*?\\)"), "").replace(Regex("\\s*-\\s*[A-Z]{0,3}\\d+/.*$"), "").trim()
+
+        fun words(s: String): List<String> =
+            s.lowercase().replace('é', 'e').split(Regex("[^a-z0-9']+")).filter { it.isNotEmpty() }
+    }
+}
+
+/**
+ * Every price, kept in memory and indexed so a lookup takes well under a
+ * millisecond. The file is rebuilt every day on GitHub and downloaded here.
+ */
+class PriceDb private constructor(
+    val builtAt: String,
+    val eurToUsd: Double,
+    val products: List<Product>,
+) {
+    /** "120/84" (leading zeros dropped) to cards with that number. */
+    val byNumber = HashMap<String, MutableList<Product>>()
+    /** "120" to cards with that number, for slab labels that print "#120". */
+    val byLocal = HashMap<String, MutableList<Product>>()
+    /** Word to cards whose name has it, for a name-only read. */
+    val byWord = HashMap<String, MutableList<Product>>()
+    val sealed = ArrayList<Product>()
+
+    init {
+        for (p in products) {
+            if (p.sealed) { sealed.add(p); continue }
+            val key = numKey(p.number)
+            if (key != null) {
+                byNumber.getOrPut(key) { ArrayList(2) }.add(p)
+                byLocal.getOrPut(key.substringBefore('/')) { ArrayList(4) }.add(p)
+            } else {
+                // Promos print a number with no set total, like 090.
+                numKey("${p.number}/1")?.let { byLocal.getOrPut(it.substringBefore('/')) { ArrayList(4) }.add(p) }
+            }
+            for (w in p.nameWords.toSet()) {
+                if (w.length < 3 || w in COMMON) continue
+                byWord.getOrPut(w) { ArrayList(4) }.add(p)
+            }
+        }
+    }
+
+    companion object {
+        const val URL_DATA = "https://github.com/DocGonzo420/PokeLab/releases/download/price-data/pokeprices.tsv.gz"
+        private const val FILE = "pokeprices.tsv.gz"
+        val COMMON = setOf("the", "and", "ex", "gx", "vmax", "vstar", "box", "pack", "booster", "of", "trainer", "energy")
+
+        @Volatile var current: PriceDb? = null
+            private set
+
+        fun file(ctx: Context) = File(ctx.filesDir, FILE)
+
+        fun ageHours(ctx: Context): Double {
+            val f = file(ctx)
+            return if (f.exists()) (System.currentTimeMillis() - f.lastModified()) / 3_600_000.0 else Double.MAX_VALUE
+        }
+
+        /** Download today's file. Returns null when it worked, or what went wrong. */
+        fun download(ctx: Context): String? {
+            val tmp = File(ctx.cacheDir, "$FILE.part")
+            return try {
+                val conn = URL(URL_DATA).openConnection() as HttpURLConnection
+                conn.connectTimeout = 15000
+                conn.readTimeout = 60000
+                conn.instanceFollowRedirects = true
+                conn.setRequestProperty("User-Agent", "PokeLabLive/1.0")
+                if (conn.responseCode != 200) return "The price file isn't there yet (HTTP ${conn.responseCode})."
+                conn.inputStream.use { inp -> FileOutputStream(tmp).use { inp.copyTo(it) } }
+                // Check it reads before replacing the old file.
+                val db = parse(tmp)
+                if (db.products.size < 1000) return "The price file looks broken."
+                val f = file(ctx)
+                if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+                current = db
+                null
+            } catch (e: Exception) {
+                "Couldn't download prices: ${e.message}"
+            }
+        }
+
+        /** Load the saved file into memory. */
+        fun load(ctx: Context): PriceDb? {
+            current?.let { return it }
+            val f = file(ctx)
+            if (!f.exists()) return null
+            return try { parse(f).also { current = it } } catch (e: Exception) { null }
+        }
+
+        private val NUM_PART = Regex("^([A-Z]*)(\\d{1,4})([A-Z]*)$")
+
+        fun numKey(number: String): String? {
+            val parts = number.uppercase().replace(" ", "").split("/")
+            if (parts.size != 2) return null
+            val out = ArrayList<String>(2)
+            for (p in parts) {
+                val m = NUM_PART.find(p) ?: return null
+                out.add(m.groupValues[1] + m.groupValues[2].toInt() + m.groupValues[3])
+            }
+            return out.joinToString("/")
+        }
+
+        private fun d(s: String): Double? = if (s.isEmpty()) null else s.toDoubleOrNull()
+
+        private fun parse(f: File): PriceDb {
+            var built = ""
+            var fx = 1.08
+            val list = ArrayList<Product>(70000)
+            GZIPInputStream(f.inputStream(), 1 shl 16).bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (line.startsWith("#v")) {
+                        val h = line.split('\t')
+                        built = h.getOrElse(1) { "" }
+                        fx = h.getOrNull(2)?.toDoubleOrNull() ?: fx
+                        continue
+                    }
+                    val c = line.split('\t')
+                    if (c.size < 10) continue
+                    val prices = c[8].split(';').mapNotNull { s ->
+                        val x = s.split('|')
+                        if (x.size < 4) null else Price(x[0], d(x[1]), d(x[2]), d(x[3]))
+                    }
+                    val cm = if (c[9].isEmpty()) null else c[9].split('|').map { d(it) ?: Double.NaN }.toDoubleArray()
+                    list.add(Product(c[0], c[1].toLongOrNull() ?: 0, c[2], c[3], c[4], c[5], c[6], c[7] == "S",
+                        prices, cm, c.getOrElse(10) { "" }))
+                }
+            }
+            return PriceDb(built, fx, list)
+        }
+    }
+}

@@ -1,0 +1,80 @@
+name: Poke Lab Live (Android app and prices)
+
+on:
+  push:
+    branches: [main]
+    paths: ["overlay/**", ".github/workflows/live-app.yml"]
+  pull_request:
+    paths: ["overlay/**", ".github/workflows/live-app.yml"]
+  schedule:
+    # Twice a day, after tcgcsv.com's daily TCGplayer refresh.
+    - cron: "40 21 * * *"
+    - cron: "40 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: live-app-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    name: Build the price file
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build prices
+        run: python3 overlay/tools/build_prices.py pokeprices.tsv.gz
+      - name: Publish to the price-data release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh release view price-data >/dev/null 2>&1; then
+            gh release create price-data --prerelease --title "Price data for Poke Lab Live" \
+              --notes "Rebuilt twice a day by a GitHub Action. The Poke Lab Live app downloads pokeprices.tsv.gz from here."
+          fi
+          gh release upload price-data pokeprices.tsv.gz --clobber
+          ls -la pokeprices.tsv.gz
+
+  apk:
+    name: Build the APK
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build
+        run: gradle -p overlay assembleRelease --no-daemon --stacktrace
+      - name: Name the APK
+        run: cp overlay/app/build/outputs/apk/release/app-release.apk PokeLabLive.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PokeLabLive-apk
+          path: PokeLabLive.apk
+      - name: Publish the APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            TAG=live-app; TITLE="Poke Lab Live (Android app)"; PRE=""
+          else
+            TAG=live-app-test; TITLE="Poke Lab Live test build (from an open pull request)"; PRE="--prerelease"
+          fi
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" $PRE --target "${{ github.event.pull_request.head.sha || github.sha }}" --title "$TITLE" \
+              --notes "Open this page on your Android phone and tap PokeLabLive.apk to download and install it. Each build replaces the file here."
+          fi
+          gh release upload "$TAG" PokeLabLive.apk --clobber

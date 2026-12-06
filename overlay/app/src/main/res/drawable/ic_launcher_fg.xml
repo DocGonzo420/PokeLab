@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- card -->
+    <path android:fillColor="#FFFFCB05"
+        android:pathData="M38,30h32a4,4 0,0 1,4 4v40a4,4 0,0 1,-4 4h-32a4,4 0,0 1,-4 -4v-40a4,4 0,0 1,4 -4z" />
+    <path android:fillColor="#FF1F2A44"
+        android:pathData="M42,36h24v18h-24z" />
+    <!-- price tag line -->
+    <path android:fillColor="#FF1F2A44"
+        android:pathData="M42,60h24v4h-24zM42,68h14v4h-14z" />
+</vector>
