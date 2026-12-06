@@ -19,6 +19,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -175,7 +176,7 @@ class MainActivity : Activity() {
         col.addView(priceInfo)
         updateBtn = bigButton("Update prices now", false) { updatePrices(quiet = false) }
         col.addView(updateBtn)
-        col.addView(label("TCGplayer market, low and mid for English and Japanese cards and sealed (via tcgcsv.com), and Cardmarket for English cards (via pokemontcg.io), rebuilt every day. Prices are kept on the phone, so a lookup needs no internet and takes no time.", 12.5f, 0xFF8A8F98.toInt()))
+        col.addView(label("TCGplayer market, low and mid for English and Japanese cards and sealed (via tcgcsv.com), and Cardmarket for English cards (via pokemontcg.io), rebuilt every day. Simplified Chinese cards come from a free community list that names each one's English printing. Prices are kept on the phone, so a lookup needs no internet and takes no time.", 12.5f, 0xFF8A8F98.toInt()))
 
         col.addView(section("SETTINGS"))
         col.addView(label("Max bid, as a % of the value", 13.5f))
@@ -204,13 +205,40 @@ class MainActivity : Activity() {
         paint()
         col.addView(speeds)
 
+        col.addView(label("Card language on the stream", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
+        val langRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val langChips = ArrayList<TextView>()
+        fun paintLang() = langChips.forEachIndexed { i, c ->
+            val on = prefs.cardLang == Prefs.LANGS[i]
+            c.background = rounded(if (on) 0xFFFFCB05.toInt() else 0xFF2A3040.toInt(), dp(16f).toFloat())
+            c.setTextColor(if (on) 0xFF14181F.toInt() else Color.WHITE)
+        }
+        val langNames = mapOf("auto" to "Auto", "en" to "English", "jp" to "Japanese", "kr" to "Korean", "cn" to "Chinese")
+        for (l in Prefs.LANGS) {
+            val c = label(langNames[l] ?: l, 13.5f, Color.WHITE, true).apply {
+                gravity = Gravity.CENTER
+                setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+                setOnClickListener { prefs.cardLang = l; paintLang() }
+            }
+            langChips.add(c)
+            langRow.addView(c, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8f) })
+        }
+        paintLang()
+        col.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(langRow) })
+        col.addView(label(
+            "Auto reads English and Japanese cards. Korean cards print the Japanese set code and number, so they show the Japanese printing's price, for reference. " +
+            "Chinese reads Simplified Chinese cards (set codes like CSV8C) and shows the English printing's price, for reference: no free source prices Chinese cards. " +
+            "Neither reference price gets a max bid. You can also switch language on the price card while the overlay runs.",
+            12.5f, 0xFF8A8F98.toInt()))
+
         col.addView(section("HOW TO USE IT"))
         col.addView(label(
             "1. Start the overlay, then open the stream.\n" +
             "2. Tap Move box and drag the yellow dots so the box covers where the seller holds up cards. Tap Done.\n" +
             "3. Drag the price card somewhere outside the box, away from the bid button.\n" +
             "4. When a card's number (like 120/084), a slab label or a box's name is readable, the price shows. The box flashes green on a new read.\n" +
-            "5. Tap the price card to see other close matches and pick the right one.\n\n" +
+            "5. Tap the price card to see other close matches and pick the right one.\n" +
+            "6. If the seller is showing Korean or Chinese cards, tap the language button on the price card (Auto, EN, JP, KR, CN).\n\n" +
             "Reads work best when the seller holds the card close and still. A card held far away, at an angle or in glare may only give its name, and then you'll see the price range across its printings.",
             13.5f))
 

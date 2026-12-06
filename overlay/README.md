@@ -11,7 +11,8 @@ Open https://github.com/DocGonzo420/PokeLab/releases/tag/live-app on your Androi
 1. **Reading the screen.** Android's screen capture (MediaProjection) copies the screen a few times a second. Only the part inside the scan box is used. You choose where the box sits.
 2. **Reading the words.** Google's ML Kit text recognizer runs on the phone (no internet, usually 50 to 200 ms) and reads the words in the box: a card's collector number (`120/084`, `TG12/TG30`, Japanese `010/187`), a slab label (`PSA`, `GEM MT 10`, `#120`, the card name) or a box's name (`Elite Trainer Box`, `Booster Bundle`).
 3. **Matching.** The number is looked up in the price file; when several cards share a number, the name and set on screen decide. A slab label is matched by its `#number` and name. Sealed product is matched by set name and product type. If only a name is readable, the card shows the price range across that card's printings.
-4. **Prices.** A GitHub Action (`.github/workflows/live-app.yml`) builds `pokeprices.tsv.gz` twice a day and publishes it to the `price-data` release. The app downloads it once a day and keeps it in memory, so a lookup is instant and needs no internet during an auction.
+4. **Card language.** Pick it in the app or with the language button on the price card. *Auto* reads English and Japanese cards. *Korean* cards print the Japanese set code and number, so they match the Japanese printing and show its price as a reference. *Chinese* reads Simplified Chinese cards (set codes like `CSV8C`, names with ML Kit's Chinese reader) and shows the English printing's price as a reference. Reference prices are grey and get no max bid.
+5. **Prices.** A GitHub Action (`.github/workflows/live-app.yml`) builds `pokeprices-v2.tsv.gz` (and `pokeprices.tsv.gz` for the first app version) twice a day and publishes it to the `price-data` release. The app downloads it once a day and keeps it in memory, so a lookup is instant and needs no internet during an auction.
 
 ## Price sources
 
@@ -19,14 +20,15 @@ Open https://github.com/DocGonzo420/PokeLab/releases/tag/live-app on your Androi
 | --- | --- | --- |
 | TCGplayer | Market, low and mid for every English and Japanese card and sealed product, per printing | [tcgcsv.com](https://tcgcsv.com), a free daily copy of TCGplayer's price feed |
 | Cardmarket | Trend and 30-day average for English cards, in euros, shown in dollars | [Pokemon TCG API](https://pokemontcg.io) and the ECB rate from [Frankfurter](https://frankfurter.dev) |
+| Simplified Chinese cards | Names, set codes and numbers, each linked to its English printing, whose prices it carries for reference | [zsjy947/PTCG-card-data](https://github.com/zsjy947/PTCG-card-data) (CC0), printed set totals from [TCGdex](https://tcgdex.dev) |
 | PriceCharting (optional) | Graded prices (PSA, BGS, CGC, SGC, TAG) for slabs | PriceCharting's official API, with your own token (paid plan), looked up live once per slab |
 
-No free source publishes eBay sold prices or graded prices, so without a PriceCharting token a slab shows the raw card's price.
+No free source publishes eBay sold prices or graded prices, so without a PriceCharting token a slab shows the raw card's price. No free source prices Korean or Simplified Chinese cards.
 
 ## Build it yourself
 
 `gradle -p overlay assembleRelease` with JDK 17 and the Android SDK (platform 35). The APK is signed with `overlay/signing/pokelablive.jks`, a key made only so each build installs over the last; it isn't for the Play Store.
 
-`python3 overlay/tools/build_prices.py pokeprices.tsv.gz` builds the price file.
+`python3 overlay/tools/build_prices.py pokeprices.tsv.gz pokeprices-v2.tsv.gz` builds the price files.
 
 Not affiliated with The Pokemon Company, Nintendo, TCGplayer, Cardmarket, PriceCharting or Whatnot.
