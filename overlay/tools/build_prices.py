@@ -7,15 +7,24 @@ Sources (all free, no key):
   - Cardmarket prices for English cards, from the Pokemon TCG API
     (pokemontcg.io), in euros.
   - The euro to dollar rate from Frankfurter (European Central Bank).
+  - Simplified Chinese cards from a free weekly community list (CC0,
+    github.com/zsjy947/PTCG-card-data), which names each card's English
+    printing. No free source prices Chinese cards, so a Chinese row carries
+    its English printing's prices, for reference. Printed set totals come
+    from TCGdex.
 
-Output: one gzipped, tab-separated file. First line:
+Output: gzipped, tab-separated files. OUT gets English and Japanese only
+(what the first app version reads); OUT2, when given, also gets the
+Simplified Chinese rows. First line:
   #v <tab> <UTC build time> <tab> <EUR->USD rate> <tab> <tcgcsv last-updated>
 Then one line per product:
-  lang  productId  name  number  rarity  setAbbr  setName  kind(C|S)  prices  cardmarket  url
+  lang  productId  name  number  rarity  setAbbr  setName  kind(C|S)  prices  cardmarket  url  [ref]
+lang:       EN, JP or CN (CN only in OUT2; its productId is 0)
+ref:        CN rows only: the English printing as name|set|number, empty when unknown
 prices:     subtype|market|low|mid;subtype|market|low|mid ...  (US dollars)
 cardmarket: trend|avg7|avg30|low  (euros, English cards only)
 
-Usage: python3 build_prices.py OUT.tsv.gz
+Usage: python3 build_prices.py OUT.tsv.gz [OUT2.tsv.gz]
 """
 import gzip, json, re, sys, time, urllib.parse, urllib.request
 from datetime import datetime, timezone
@@ -115,12 +124,13 @@ def tcgplayer_rows():
                     continue
                 rows.append([lang, str(pr["productId"]), name, number, clean(ext.get("Rarity")),
                              clean(g.get("abbreviation")), clean(g.get("name")),
-                             "C" if number else "S", ";".join(pl), "", clean(pr.get("url"))])
+                             "C" if number else "S", ";".join(pl), "", clean(pr.get("url")), gid])
     return rows
 
 
-def cardmarket_map():
-    """English Cardmarket prices keyed by name|number/printedTotal."""
+def cardmarket_map(ptcgo):
+    """English Cardmarket prices keyed by name|number/printedTotal.
+    Also fills ptcgo: the set code printed on English cards (BLK, SVI ...) to the set's name."""
     out = {}
     page = 1
     total = None
@@ -142,6 +152,9 @@ def cardmarket_map():
             continue
         total = data.get("totalCount") or 0
         for c in data.get("data") or []:
+            st = c.get("set") or {}
+            if st.get("ptcgoCode") and st.get("name"):
+                ptcgo.setdefault(str(st["ptcgoCode"]).upper(), st["name"])
             cm = (c.get("cardmarket") or {}).get("prices") or {}
             if not cm:
                 continue
@@ -155,8 +168,87 @@ def cardmarket_map():
     return out
 
 
+CN_BASE = "https://cdn.jsdelivr.net/gh/zsjy947/PTCG-card-data@master/data/"
+
+
+def set_words(name):
+    name = re.sub(r"^[A-Za-z]{1,6}\d*[a-z]?(\.\d+)?\s*:\s*", "", name or "")  # "SV10: Destined Rivals"
+    return re.sub(r"[^a-z0-9]+", "", name.lower())
+
+
+def chinese_rows(rows, ptcgo):
+    """Simplified Chinese cards, each with its English printing's prices."""
+    try:
+        sets = get_json(CN_BASE + "sets_index.json", tries=3)
+    except Exception as e:  # noqa: BLE001
+        print("chinese list unavailable:", e, file=sys.stderr)
+        return []
+    printed = {}
+    try:
+        for s in get_json("https://api.tcgdex.net/v2/zh-cn/sets", tries=3) or []:
+            off = ((s or {}).get("cardCount") or {}).get("official")
+            if s.get("id") and off:
+                printed[str(s["id"]).upper()] = int(off)
+    except Exception as e:  # noqa: BLE001
+        print("tcgdex zh-cn sets unavailable:", e, file=sys.stderr)
+    # English cards by name and number, to find each Chinese card's English printing.
+    en = {}
+    for r in rows:
+        if r[0] != "EN" or r[7] != "C" or not r[3]:
+            continue
+        local = num_key(r[3]).split("/")[0]
+        en.setdefault(norm_name(r[2]) + "|" + local, []).append(r)
+    out, seen, linked = [], set(), 0
+    for s in sets or []:
+        sid = str((s or {}).get("id") or "")
+        if not sid or sid in seen or not re.match(r"^[A-Za-z0-9.\-]+$", sid) or not s.get("count"):
+            continue
+        seen.add(sid)
+        code = clean(s.get("code") or sid)
+        try:
+            cards = get_json(CN_BASE + "cards/" + urllib.parse.quote(sid) + ".json", tries=3, pause=0.05)
+        except Exception as e:  # noqa: BLE001
+            print("skip chinese set", sid, e, file=sys.stderr)
+            continue
+        total = printed.get(code.upper())
+        for c in cards or []:
+            idx, name = clean(c.get("cardIndex")), clean(c.get("cardName"))
+            if not idx or not name:
+                continue
+            number = f"{idx}/{total:03d}" if total and re.match(r"^\d+$", idx) else idx
+            twin = None
+            name_en, code_en, num_en = clean(c.get("nameEn")), clean(c.get("setCodeEn")).upper(), clean(c.get("cardIndexEn"))
+            if name_en and num_en:
+                cands = en.get(norm_name(name_en) + "|" + num_key(num_en + "/1").split("/")[0], [])
+                if len(cands) > 1:
+                    want = set_words(ptcgo.get(code_en, ""))
+                    pick = [r for r in cands if r[5].upper() == code_en] or \
+                           [r for r in cands if want and (want in set_words(r[6]) or set_words(r[6]) in want)]
+                    cands = pick or sorted(cands, key=lambda r: -int(r[11]))[:1]  # else the newest set
+                twin = cands[0] if cands else None
+            if twin:
+                linked += 1
+                out.append(["CN", "0", name, number, clean(c.get("rarity")), code, clean(s.get("name")), "C",
+                            twin[8], twin[9], twin[10], f"{twin[2]}|{twin[6]}|{twin[3]}"])
+            else:
+                ref = f"{name_en}||{code_en} {num_en}".strip() if name_en else ""
+                out.append(["CN", "0", name, number, clean(c.get("rarity")), code, clean(s.get("name")), "C",
+                            "", "", "", ref])
+    print(f"chinese: {len(out)} cards in {len(seen)} sets, {linked} linked to an English price", file=sys.stderr)
+    return out
+
+
+def write(path, header, rows):
+    with gzip.open(path, "wt", encoding="utf-8", compresslevel=9) as f:
+        f.write(header)
+        for r in rows:
+            f.write("\t".join(r) + "\n")
+    print(f"wrote {len(rows)} products to {path}", file=sys.stderr)
+
+
 def main():
     out_path = sys.argv[1]
+    out2 = sys.argv[2] if len(sys.argv) > 2 else None
     try:
         stamp = get_text("https://tcgcsv.com/last-updated.txt")
     except Exception:  # noqa: BLE001
@@ -164,7 +256,8 @@ def main():
     rows = tcgplayer_rows()
     if len(rows) < 5000:
         sys.exit(f"only {len(rows)} products; not publishing")
-    cm = cardmarket_map()
+    ptcgo = {}
+    cm = cardmarket_map(ptcgo)
     hits = 0
     for r in rows:
         if r[0] == "EN" and r[7] == "C":
@@ -178,11 +271,12 @@ def main():
     except Exception:  # noqa: BLE001
         fx = 1.08
     built = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-    with gzip.open(out_path, "wt", encoding="utf-8", compresslevel=9) as f:
-        f.write(f"#v\t{built}\t{fx}\t{stamp}\n")
-        for r in rows:
-            f.write("\t".join(r) + "\n")
-    print(f"wrote {len(rows)} products to {out_path}", file=sys.stderr)
+    header = f"#v\t{built}\t{fx}\t{stamp}\n"
+    cn = chinese_rows(rows, ptcgo) if out2 else []
+    base = [r[:11] for r in rows]
+    write(out_path, header, base)
+    if out2:
+        write(out2, header, base + cn)
 
 
 if __name__ == "__main__":

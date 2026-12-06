@@ -38,6 +38,8 @@ import android.widget.TextView
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import java.util.Locale
 import java.util.concurrent.TimeUnit
@@ -71,7 +73,13 @@ class OverlayService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
-    private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+    // Latin letters for English, Japanese and Korean cards (their set codes and numbers are Latin);
+    // the Chinese reader, which also reads Latin, for Simplified Chinese names.
+    private var latinReader: TextRecognizer? = null
+    private var chineseReader: TextRecognizer? = null
+    private fun textReader(lang: String): TextRecognizer =
+        if (lang == "cn") chineseReader ?: TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build()).also { chineseReader = it }
+        else latinReader ?: TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).also { latinReader = it }
 
     private var screenW = 0
     private var screenH = 0
@@ -96,6 +104,7 @@ class OverlayService : Service() {
     private lateinit var more: LinearLayout
     private lateinit var pauseBtn: TextView
     private lateinit var adjustBtn: TextView
+    private lateinit var langBtn: TextView
 
     @Volatile private var boxRect = Rect()
     @Volatile private var cardRect = Rect()
@@ -160,7 +169,8 @@ class OverlayService : Service() {
         try { display?.release() } catch (_: Exception) {}
         try { reader?.close() } catch (_: Exception) {}
         try { projection?.stop() } catch (_: Exception) {}
-        try { recognizer.close() } catch (_: Exception) {}
+        try { latinReader?.close() } catch (_: Exception) {}
+        try { chineseReader?.close() } catch (_: Exception) {}
         worker.quitSafely()
         super.onDestroy()
     }
@@ -232,7 +242,7 @@ class OverlayService : Service() {
             db = PriceDb.current
             if (err != null && db == null) { setStatus(err); return }
         }
-        db?.let { setStatus("Ready · ${String.format(Locale.US, "%,d", it.products.size)} prices from ${it.builtAt.take(10)}") }
+        db?.let { setStatus("Ready · ${String.format(Locale.US, "%,d", it.products.size)} cards from ${it.builtAt.take(10)} · ${Prefs.langName(prefs.cardLang)}") }
     }
 
     private fun scanOnce() {
@@ -279,7 +289,8 @@ class OverlayService : Service() {
         // Small text reads better a little bigger.
         val scale = if (crop.width < 1000) min(2f, 1200f / crop.width) else 1f
         val input = if (scale > 1.05f) Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt(), (crop.height * scale).toInt(), true) else crop
-        val result = Tasks.await(recognizer.process(InputImage.fromBitmap(input, 0)), 3, TimeUnit.SECONDS)
+        val lang = prefs.cardLang
+        val result = Tasks.await(textReader(lang).process(InputImage.fromBitmap(input, 0)), 3, TimeUnit.SECONDS)
 
         // Leave out our own price card if it sits over the scan area.
         val own = Rect(cardRect).apply { offset(-r.left, -r.top) }
@@ -290,7 +301,8 @@ class OverlayService : Service() {
             if (bb != null && cardRect.width() > 0 && Rect.intersects(bb, ownScaled)) continue
             lines.add(l.text)
         }
-        val m = Matcher.match(db, lines)
+        if (lang != prefs.cardLang) return  // switched while reading
+        val m = Matcher.match(db, lines, lang)
         lastReadMs = SystemClock.uptimeMillis() - t0
         if (m == null) return
         val p = pending
@@ -298,7 +310,7 @@ class OverlayService : Service() {
         if (confirmed) {
             pending = null
             main.post { show(m) }
-            if (m.kind == Kind.SLAB && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(m.product)) {
+            if (m.kind == Kind.SLAB && !m.product.isChinese && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(m.product)) {
                 val token = prefs.priceChartingToken
                 Thread {
                     PriceCharting.lookup(token, m.product)
@@ -465,9 +477,11 @@ class OverlayService : Service() {
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
         pauseBtn = button("Pause") { togglePause() }
         adjustBtn = button("Move box") { setAdjusting(!adjusting) }
+        langBtn = button(Prefs.langLabel(prefs.cardLang)) { nextLang() }
         val stopBtn = button("Stop") { stopSelf() }
         val gap = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f) }
-        controls.addView(pauseBtn, gap); controls.addView(adjustBtn, LinearLayout.LayoutParams(gap)); controls.addView(stopBtn)
+        controls.addView(pauseBtn, gap); controls.addView(adjustBtn, LinearLayout.LayoutParams(gap))
+        controls.addView(langBtn, LinearLayout.LayoutParams(gap)); controls.addView(stopBtn)
 
         card.addView(head)
         card.addView(sub)
@@ -518,6 +532,22 @@ class OverlayService : Service() {
         lastSig = null
     }
 
+    /** Auto → EN → JP → KR → CN → Auto. */
+    private fun nextLang() {
+        val l = Prefs.LANGS[(Prefs.LANGS.indexOf(prefs.cardLang) + 1) % Prefs.LANGS.size]
+        prefs.cardLang = l
+        langBtn.text = Prefs.langLabel(l)
+        lastSig = null
+        wh.post { pending = null }
+        val db = PriceDb.current
+        setStatus(when {
+            l == "cn" && db != null && db.cnCount == 0 -> "Chinese cards: tap Update prices now in the app to get the Chinese card list."
+            l == "kr" -> "Korean cards: matched to the Japanese printing by set code and number."
+            l == "cn" -> "Chinese cards: shows the English printing's price, for reference."
+            else -> "Reading ${Prefs.langName(l)} cards."
+        })
+    }
+
     private fun setStatus(s: String) = main.post { if (::status.isInitialized) status.text = s }
 
     private val ticker = object : Runnable {
@@ -545,8 +575,8 @@ class OverlayService : Service() {
     private fun pick(p: Product) {
         val m = shown ?: return
         shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p,
-            (listOf(m.product) + m.others).filter { it !== p }, true, m.grader, m.grade, p.number)
-        if (m.kind == Kind.SLAB && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(p)) {
+            (listOf(m.product) + m.others).filter { it !== p }, true, m.grader, m.grade, p.number, m.korean)
+        if (m.kind == Kind.SLAB && !p.isChinese && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(p)) {
             val token = prefs.priceChartingToken
             Thread { PriceCharting.lookup(token, p); main.post { render() } }.start()
         }
@@ -562,18 +592,34 @@ class OverlayService : Service() {
         val cm = p.cardmarket
         fun cmUsd(i: Int): Double? = cm?.getOrNull(i)?.takeIf { !it.isNaN() }?.times(fx)
 
+        // Korean and Chinese cards have no price source of their own: the price is another printing's, for reference.
+        val ref = p.isChinese || m.korean
+        val langTag = when { p.isChinese -> "CN"; m.korean -> "KR"; p.lang == "JP" -> "JP"; else -> "" }
         tag.text = when (m.kind) {
-            Kind.CARD -> if (p.lang == "JP") "JP CARD" else "CARD"
-            Kind.SLAB -> listOfNotNull(m.grader, m.grade).joinToString(" ").ifEmpty { "SLAB" }
+            Kind.CARD -> if (langTag.isNotEmpty()) "$langTag CARD" else "CARD"
+            Kind.SLAB -> (listOfNotNull(m.grader, m.grade).joinToString(" ").ifEmpty { "SLAB" }) + if (ref) " $langTag" else ""
             Kind.SEALED -> "SEALED"
-            Kind.NAME_ONLY -> "NAME ONLY"
+            Kind.NAME_ONLY -> if (ref) "$langTag NAME ONLY" else "NAME ONLY"
         }
         title.text = Product.baseName(p.name)
-        sub.text = listOf(p.setName, p.number, p.rarity, if (p.lang == "JP") "Japanese" else "").filter { it.isNotEmpty() }.joinToString(" · ")
+        sub.text = listOf(p.setName, p.number, p.rarity,
+            when { p.isChinese -> "Chinese (Simplified)"; m.korean -> "Korean card · Japanese set"; p.lang == "JP" -> "Japanese"; else -> "" })
+            .filter { it.isNotEmpty() }.joinToString(" · ")
 
         var value: Double? = main?.market ?: main?.mid ?: cmUsd(0)
         var label = if (main?.market != null) "TCGplayer market · ${main.sub}" else if (main?.mid != null) "TCGplayer mid · ${main.sub}" else "Cardmarket trend"
         var range: String? = null
+        if (p.isChinese) {
+            val r = p.refParts
+            val en = r.getOrNull(0)?.let { Product.baseName(it) }.orEmpty()
+            label = when {
+                value != null -> "English printing's price, for reference: $en${r.getOrNull(2)?.takeIf { it.isNotEmpty() }?.let { " $it" } ?: ""}"
+                en.isNotEmpty() -> "No price source for Chinese cards. English printing: $en"
+                else -> "No price source for Chinese cards"
+            }
+        } else if (m.korean) {
+            label = if (value != null) "Japanese printing's price, for reference (no Korean price source)" else "No price found"
+        }
 
         if (m.kind == Kind.NAME_ONLY) {
             val all = (listOf(p) + m.others).filter { Product.baseName(it.name).equals(Product.baseName(p.name), true) }
@@ -584,18 +630,19 @@ class OverlayService : Service() {
                 label = "Number not readable · ${all.size} printings · tap to pick"
             }
         }
-        if (m.kind == Kind.SLAB) {
+        if (m.kind == Kind.SLAB && !p.isChinese) {
             val g = PriceCharting.cached(p)
             val gp = g?.let { PriceCharting.priceFor(it, m.grader, m.grade) }
             when {
-                gp != null -> { value = gp.second; label = "PriceCharting ${gp.first} · raw ${money(main?.market)}" }
+                gp != null -> { value = gp.second; label = "PriceCharting ${gp.first} · raw ${money(main?.market)}" + if (m.korean) " · Japanese printing" else "" }
                 prefs.priceChartingToken.isEmpty() -> label = "Raw card price · graded prices need a PriceCharting token"
                 g == null && !PriceCharting.has(p) -> label = "Raw card price · getting graded price…"
                 else -> label = "Raw card price · no graded price found"
             }
         }
 
-        price.text = range ?: money(value)
+        price.text = range ?: if (value == null && ref) "—" else money(value)
+        price.setTextColor(if (ref) 0xFFB8BEC8.toInt() else 0xFFFFCB05.toInt())
         priceLabel.text = label
         val bits = ArrayList<String>()
         main?.low?.let { bits.add("Low ${money(it)}") }
@@ -608,10 +655,11 @@ class OverlayService : Service() {
         }
         sources.text = bits.joinToString(" · ")
         val pct = prefs.maxBidPercent
-        bid.text = value?.let { "Max bid ($pct%): ${money(it * pct / 100.0)}" } ?: ""
+        bid.text = if (ref) "" else value?.let { "Max bid ($pct%): ${money(it * pct / 100.0)}" } ?: ""
         for (v in listOf(price, priceLabel, sources, bid)) v.visibility = if ((v as TextView).text.isNullOrEmpty()) View.GONE else View.VISIBLE
         tag.background = rounded(when (m.kind) {
-            Kind.SLAB -> 0xFF7FB2FF.toInt(); Kind.SEALED -> 0xFFC79BFF.toInt(); Kind.NAME_ONLY -> 0xFFFF9F43.toInt(); else -> 0xFFFFCB05.toInt()
+            Kind.SLAB -> 0xFF7FB2FF.toInt(); Kind.SEALED -> 0xFFC79BFF.toInt(); Kind.NAME_ONLY -> 0xFFFF9F43.toInt()
+            else -> if (ref) 0xFFB8BEC8.toInt() else 0xFFFFCB05.toInt()
         }, dp(6f).toFloat())
 
         // Other matches, tap one to switch.
