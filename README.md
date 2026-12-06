@@ -40,6 +40,21 @@ Pick **Card language** at the top of Add card (or on the camera screen). The app
 - **Collection report:** a PDF laid out like a set checklist. A cover page gives totals, a table of sets with how complete each is, and the ten most valuable cards. Then each set gets a page with its progress bar, a count by rarity and a row per card: number (001/165), name, rarity, finish, copies, condition, TCGplayer market, low and high, value, and a link to that card's eBay sold listings. Tick "Include the cards I'm missing" to list every card in the set, owned or not, like a printable checklist; the same option adds the missing cards to the report's spreadsheet with a Have column. The spreadsheet also carries TCGplayer market, low, mid and high, Cardmarket trend and 30-day average in euros, and links to eBay sold listings and TCGplayer. No free source publishes eBay sold prices, so eBay comes as links rather than numbers. The PDF maker loads from cdnjs the first time it's used.
 - **Decks tab:** build a 60-card deck by hand or around a Pokémon. It checks deck rules and format legality, counts what you already own and what's left to buy, and suggests cards to finish evolution lines, add energy and make the deck more consistent. Suggestions are rule-based, not tournament results. Each suggestion shows the card's price and the sets you can open it in. There's no free source for booster pack prices, so each set links to a TCGplayer search for its packs.
 
+## Con Mode
+
+For card shows and trade nights: open `con/` (for example https://docgonzolabs.com/PokeLab/con/). It's its own page, so it loads fast on a phone, and it can be added to the home screen as Con Mode.
+
+- **Price a card:** search the same English card list, or type a card in by hand. Each card shows every price source with its date: TCGplayer market and mid (and the lowest listing, shown but not counted), Cardmarket trend and 7-day average in dollars, the pokemontcg.io copy of TCGplayer, the price Poke Lab saved, and boxes for PriceCharting, eBay sold and anything else you look up. Untick a source that looks wrong.
+- **Value:** a weighted average of the ticked sources (sold prices count most), adjusted for condition (NM, LP, MP, HP, DMG), with the low to high range and how far apart the sources are. Raw, PSA 8, 9, 10 and other slabs each keep their own prices.
+- **Offer and counter:** pick who's offering (a player buying yours, you buying, vendor cash, vendor trade credit), type their number and get it as a % of value, a verdict, and three numbers: your counter, meeting halfway, and where to walk away. Counters are rounded to prices you'd say out loud.
+- **Con prices:** what to ask a player, your walk-away, what vendors usually pay in cash and in trade credit, and the most to pay when buying. All the percentages are yours to change in Settings.
+- **Hype check:** today's value moved by Cardmarket's 7-day vs 30-day change (capped at 30%) and your own hype slider. An estimate, not a forecast.
+- **Trade:** add cards to your side and theirs, count either side at a % (vendors count yours at trade credit), add cash, and see what you give, what you get, the % back and how much cash evens it up.
+- **My stack:** the cards you're bringing, with a total, Refresh all prices, and Import from Poke Lab, which reads the collection Poke Lab saved in the same browser (it never changes it).
+- **Offline:** prices are saved on the phone, and the page works offline once it's been opened with signal.
+
+The math lives in `con/calc.js` with no page code, so it can be checked on its own.
+
 ## Storage
 
 On this site your collection, photos and decks stay in this browser (IndexedDB). The Claude copy of the app keeps its own collection in your Claude account; the two don't sync.
