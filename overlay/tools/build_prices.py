@@ -220,11 +220,15 @@ def chinese_rows(rows, ptcgo):
             name_en, code_en, num_en = clean(c.get("nameEn")), clean(c.get("setCodeEn")).upper(), clean(c.get("cardIndexEn"))
             if name_en and num_en:
                 cands = en.get(norm_name(name_en) + "|" + num_key(num_en + "/1").split("/")[0], [])
-                if len(cands) > 1:
-                    want = set_words(ptcgo.get(code_en, ""))
-                    pick = [r for r in cands if r[5].upper() == code_en] or \
-                           [r for r in cands if want and (want in set_words(r[6]) or set_words(r[6]) in want)]
-                    cands = pick or sorted(cands, key=lambda r: -int(r[11]))[:1]  # else the newest set
+                want = set_words(ptcgo.get(code_en, ""))
+                same_set = [r for r in cands if r[5].upper() == code_en or
+                            (want and (want in set_words(r[6]) or set_words(r[6]) in want))]
+                if same_set:
+                    cands = same_set
+                elif want:
+                    cands = []  # the English set is known and none of these cards are in it
+                # The plain printing over a variant like "(Master Ball Pattern)", then the newest set.
+                cands = sorted(cands, key=lambda r: ("(" in r[2], -int(r[11])))
                 twin = cands[0] if cands else None
             if twin:
                 linked += 1
