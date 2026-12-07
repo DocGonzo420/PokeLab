@@ -4663,6 +4663,18 @@ Store.onChange(() => {
     window.__fakecam = c.name + " " + c.set.name + " " + c.number;
     })();
   }
+
+  async function artShow(name) {
+    while (!Cat.ready) await pause(200); await loadArtIdx();
+    const c = Cat.cards.find(x => x.name === name); const im = await loadImg(cardImage(c));
+    const rnd = mulberry(1); const sc = scene(im, rnd, { glare: true });
+    const card = photoCard(sc, sc.width, sc.height);
+    const wrap = document.createElement("div"); wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:#fff;display:flex;gap:8px;align-items:flex-start";
+    sc.style.height = "600px"; card.style.height = "600px"; im.style.height = "600px"; wrap.append(sc, card, im);
+    const m = artMatch(artPrints(card), ""); const p = document.createElement("pre"); p.textContent = "top " + m.cands.slice(0,3).map(x=>x.name).join(", ") + " d=" + m.d + " quad=" + (card.width !== sc.width); wrap.append(p);
+    document.body.appendChild(wrap);
+  }
+  if (qs.get("artshow")) addEventListener("load", () => setTimeout(() => artShow(qs.get("artshow")), 500));
   if (qs.get("arttest")) addEventListener("load", () => setTimeout(() => artTest(+qs.get("arttest")), 500));
   if (qs.get("fakecam")) fakeCam(qs.get("fakecam"));
 })();
