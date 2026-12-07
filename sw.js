@@ -1,6 +1,6 @@
 // Poke Lab service worker: app files work offline; prices and card images always come from the network.
-const CACHE = "poke-lab-v22";
-const SHELL = ["./", "index.html", "cards.json", "manifest.webmanifest", "icon-192.png", "icon-512.png", "con/", "con/index.html", "con/app.js", "con/calc.js", "con/manifest.webmanifest"];
+const CACHE = "poke-lab-v23";
+const SHELL = ["./", "index.html", "cards.json", "arthash.bin", "manifest.webmanifest", "icon-192.png", "icon-512.png", "con/", "con/index.html", "con/app.js", "con/calc.js", "con/manifest.webmanifest"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith("poke-lab-") && k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 self.addEventListener("fetch", e => {
