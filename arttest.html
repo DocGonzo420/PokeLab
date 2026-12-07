@@ -1998,7 +1998,7 @@ function artMatch(prints, text, numHint) {
   const sc = new Map();
   const add = (i, d) => {
     const c = Cat.cards[i]; let s = d;
-    if (names.has(c.n)) s -= 22;
+    if (names.has(c.n)) s -= 40;
     if (numHint && c.nn === numHint) s -= 14;
     if (!sc.has(i) || sc.get(i).s > s) sc.set(i, { i, d, s, named: names.has(c.n) });
   };
@@ -2008,11 +2008,15 @@ function artMatch(prints, text, numHint) {
   if (!all.length) return { cands: [], sure: false, key: "", d: 999, q: ar.q, groupLen: 0 };
   const top = all[0], topC = Cat.cards[top.i];
   /* reprints share their picture: the same picture (and name) counts as one answer, shown together */
-  const same = x => x.d <= top.d + ART_SAME && Cat.cards[x.i].n === topC.n;
+  /* when the picture is no help but the name was read, every printing of that name goes together */
+  const byName = top.named && top.d > ART_NAMED;
+  const same = x => Cat.cards[x.i].n === topC.n && (byName || x.d <= top.d + ART_SAME);
   const group = all.filter(same), rest = all.filter(x => !same(x));
   const next = rest[0];
   const lead = next ? next.s - top.s : 999;
-  const sure = ArtIdx.ready && ((top.d <= ART_SURE && lead >= ART_LEAD) || (top.named && top.d <= ART_NAMED && lead >= 12));
+  /* sure: a close picture well ahead of the rest; a read name the picture agrees with; or a read name with only a few printings */
+  const sure = (ArtIdx.ready && ((top.d <= ART_SURE && lead >= ART_LEAD) || (top.named && top.d <= ART_NAMED && lead >= 12)))
+    || (top.named && names.size === 1 && group.length <= 4 && lead >= 12);
   return { cands: [...group, ...rest].slice(0, 12).map(x => Cat.cards[x.i]), sure, q: ar.q, groupLen: group.length, key: "art:" + topC.n + ":" + (top.d < 120 ? artKeyOf(topC) : ""), d: top.d, named: top.named };
 }
 /* reorder cards with the same number by how much they look like the picture, so the right set comes first */
