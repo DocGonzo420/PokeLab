@@ -121,7 +121,7 @@ let fetching = null;
 async function fetchPrices(cards, force, onStep) {
   const todo = cards.filter(c => force || !P[c.id] || Date.now() - (P[c.id].at || 0) > STALE || (P[c.id].none && Date.now() - P[c.id].at > 3600e3));
   if (!todo.length) return { n: 0, reached: true };
-  let next = 0, done = 0, reached = false; const rest = [];
+  let next = 0, done = 0, reached = false, missed = false; const rest = [];
   const worker = async () => {
     while (next < todo.length) {
       const c = todo[next++];
@@ -146,11 +146,11 @@ async function fetchPrices(cards, force, onStep) {
         if (!have || have.none || (!hasUsd(have) && hasUsd(p)) || have.at < Date.now() - STALE) P[d.id] = have && !have.none && !hasUsd(have) && hasUsd(p) ? { ...p, e: have.e || p.e, src: "TCGdex and pokemontcg.io" } : p;
       }
       for (const c of chunk) if (!got.has(c.id) && !P[c.id]) P[c.id] = { none: true, at: Date.now() };
-    } catch (e) { /* keep what TCGdex gave */ }
+    } catch (e) { missed = true; /* keep what TCGdex gave; retry on the next visit */ }
     if (onStep) onStep(done, todo.length);
   }
   saveP();
-  return { n: todo.length, reached };
+  return { n: todo.length, reached, missed };
 }
 
 /* ---------- views ---------- */
@@ -200,7 +200,7 @@ function renderHome(app) {
 
 function renderNew(app) {
   const kinds = [["pokemon", "Pokémon"], ["set", "Set"], ["artist", "Illustrator"]];
-  const ph = { pokemon: "Pokémon name or Pokédex number, like pikachu or 25", set: "Set name or code, like pitch black or PBL", artist: "Illustrator, like Mitsuhiro Arita" }[ui.newKind];
+  const ph = { pokemon: "Name or Pokédex #, like Pikachu or 25", set: "Set name or code, like Pitch Black", artist: "Illustrator, like Mitsuhiro Arita" }[ui.newKind];
   app.innerHTML = `<div class="panel">
     <h2>New collection</h2>
     <div class="seg" role="group" aria-label="Collect by">${kinds.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${ui.newKind === k}">${l}</button>`).join("")}</div>
@@ -264,7 +264,7 @@ function renderColl(app) {
       <div><span>Worth now</span><b>${money(t.haveValue)}</b></div>
     </div>
     <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
-    <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} Full set at market: ${money(t.full)}.</p>
+    <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} All ${t.total} at market: ${money(t.full)}.</p>
   </div>
   <div class="panel">
     <div class="grid3">
@@ -310,7 +310,7 @@ function renderColl(app) {
 function rowHTML(r) {
   const c = r.c, v = r.value != null ? r.value : r.labValue;
   const sub = [`${c.setName} ${c.number}${c.printedTotal && /^\d+$/.test(c.number) ? "/" + c.printedTotal : ""}`, c.rarity].filter(Boolean).join(" · ");
-  const fin = r.price ? (r.price.finish !== "normal" ? K.finLabel(r.price.finish) : "") : (r.labValue != null ? "Poke Lab price" : (P[c.id] ? "No price" : "…"));
+  const fin = r.price ? (r.price.finish !== "normal" ? K.finLabel(r.price.finish) : "") : (r.labValue != null ? "Poke Lab price" : (P[c.id] || !fetching ? "No price" : "…"));
   return `<div class="card${r.have ? " have" : ""}">
     <label class="tick"><input type="checkbox" data-tick="${esc(c.id)}" ${r.have ? "checked" : ""} aria-label="Have ${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}"></label>
     <button type="button" data-open="${esc(c.id)}" aria-label="Details for ${esc(c.name)}" style="border:0;padding:0;background:none"><img src="${esc(catImage(c, false))}" alt="" loading="lazy"></button>
@@ -396,7 +396,7 @@ async function loadPrices(c, force) {
     if (Date.now() - lastDraw > 1500 && view.name === "coll") { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
   });
   const res = await fetching; fetching = null;
-  refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : "";
+  refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : res.missed ? "One price site didn't answer, so some cards have no price. Try Refresh prices later." : "";
   if (view.name === "coll" || view.name === "home") { const y = scrollY; render(); scrollTo(0, y); }
 }
 
