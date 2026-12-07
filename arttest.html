@@ -1262,7 +1262,9 @@ async function scanShot(btn) {
       await loadArtIdx();
       const nameText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || "";
       if (run !== Scan.run) return;
-      m = artMatch(artPrints(card), nameText);
+      let alt = null;
+      if (Scan.quad) { const q = Scan.quad; Scan.quad = null; try { alt = scanCrop(video, $("#scanBox"), $("#scanFrame")); } catch (e) {} Scan.quad = q; }
+      m = artMatchBest([card, alt], nameText);
     } catch (e) { m = null; }
     if (run !== Scan.run) return;
     if (m && !m.cands.length) m = null;
@@ -2022,8 +2024,9 @@ function artSort(cands, prints) {
   if (best > ART_NAMED) return cands;
   return [...cands].sort((a, b) => (ds.get(a) <= best + ART_SAME ? 0 : 1) - (ds.get(b) <= best + ART_SAME ? 0 : 1));
 }
-/* the card in a whole photo: find its edges and lay it flat, or use the photo as it is */
-function photoCard(src, sw, sh) {
+/* the card in a whole photo: laid flat along its edges if they're found, and the photo as it is */
+function photoCards(src, sw, sh) {
+  const out = [];
   const k = 320 / Math.max(sw, sh), small = document.createElement("canvas");
   small.width = Math.round(sw * k); small.height = Math.round(sh * k);
   const g = small.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, small.width, small.height);
@@ -2032,11 +2035,24 @@ function photoCard(src, sw, sh) {
     const q = quad.pts.map(p => ({ x: p.x / 100 * sw, y: p.y / 100 * sh }));
     const ch = (Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y) + Math.hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2;
     const h = Math.round(Math.min(1100, Math.max(300, ch))), w = Math.round(h * 63 / 88);
-    try { const flat = flattenQuad(src, sw, sh, q, w, h); if (flat) return flat; } catch (e) {}
+    try { const flat = flattenQuad(src, sw, sh, q, w, h); if (flat) out.push(flat); } catch (e) {}
   }
   const cv = document.createElement("canvas"), s = Math.min(1, 1100 / Math.max(sw, sh));
   cv.width = Math.round(sw * s); cv.height = Math.round(sh * s); cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
-  return cv;
+  out.push(cv);
+  return out;
+}
+/* match each way of cutting out the card and keep the closest */
+function artMatchBest(cvs, text, numHint) {
+  let best = null;
+  for (const x of cvs) {
+    const cv = typeof x === "function" ? x() : x;
+    if (!cv) continue;
+    const m = artMatch(artPrints(cv), text, numHint);
+    if (!best || (m.sure && !best.sure) || (m.sure === best.sure && m.d < best.d)) best = { ...m, cv };
+    if (best.sure) break;
+  }
+  return best;
 }
 function stopScan() {
   Scan.run++;
@@ -2163,12 +2179,15 @@ async function scanLoop(run) {
     }
     if (useArt && noNum) {
       /* the number won't come: recognise the card by its picture, helped by the name if it was read */
-      const prints = artPrints(card), m = artMatch(prints, Date.now() - nameAt < 3000 ? nameText : "");
+      const nt = Date.now() - nameAt < 3000 ? nameText : "";
+      /* if the outline gave a poor match, try the plain frame too (the outline may have caught an inner edge) */
+      const alt = () => { if (!Scan.quad) return null; const q = Scan.quad; Scan.quad = null; try { return scanCrop(video, box, frame); } catch (e) { return null; } finally { Scan.quad = q; } };
+      const m = artMatchBest([card, alt], nt);
       if (Scan.skipIdx >= 0 && m.q && ArtIdx.has[Scan.skipIdx] && artDist(Scan.skipIdx, m.q) <= Math.min(ART_NAMED, m.d + ART_SAME)) {
         /* still the card that was just added */
         Scan.skipSeen = Date.now(); lastArt = ""; started = Date.now();
       } else if (m.sure && m.cands.length) {
-        if (m.key === lastArt) return artFound(run, card, m);
+        if (m.key === lastArt) return artFound(run, m.cv, m);
         lastArt = m.key; box.classList.add("seen"); hint.textContent = `Found ${m.cands[0].name} by its picture… hold still`;
       } else lastArt = "";
     }
@@ -3060,10 +3079,10 @@ async function takePhoto(file) {
         add.status = "Matching the picture…"; if (add.step === "reading") renderAdd();
         try {
           if (await loadArtIdx() || !(r.number && r.cands.length)) {
-            const bmp = await createImageBitmap(add.blob), prints = artPrints(photoCard(bmp, bmp.width, bmp.height));
-            if (r.number && r.cands.length) add.cands = artSort(r.cands, prints);
+            const bmp = await createImageBitmap(add.blob), cvs = photoCards(bmp, bmp.width, bmp.height);
+            if (r.number && r.cands.length) add.cands = artSort(r.cands, artPrints(cvs[0]));
             else {
-              const m = artMatch(prints, text);
+              const m = artMatchBest(cvs, text);
               if (m.cands.length) { add.cands = m.cands; add.ocr = { number: r.number, by: "art", sure: m.sure, same: m.groupLen }; }
             }
           }
@@ -4633,8 +4652,8 @@ Store.onChange(() => {
       /* 2. a tilted, glary camera picture, through the app's own edge finder and flattening */
       for (const flip of [false, true]) {
         const sc = scene(im, rnd, { glare: true, flip });
-        const card = photoCard(sc, sc.width, sc.height); if (card.width !== sc.width && !flip) stats.quad++;
-        const m = artMatch(artPrints(card), "");
+        const cvs = photoCards(sc, sc.width, sc.height); if (cvs.length > 1 && !flip) stats.quad++;
+        const m = artMatchBest(cvs, "");
         const good = x => x && (x === c || (artDist(Cat.cards.indexOf(x), artPrints(cc)[0]) <= 4));
         const r = m.cands.findIndex(good);
         if (flip) { if (r === 0) stats.flipTop1++; continue; }
@@ -4663,18 +4682,6 @@ Store.onChange(() => {
     window.__fakecam = c.name + " " + c.set.name + " " + c.number;
     })();
   }
-
-  async function artShow(name) {
-    while (!Cat.ready) await pause(200); await loadArtIdx();
-    const c = Cat.cards.find(x => x.name === name); const im = await loadImg(cardImage(c));
-    const rnd = mulberry(1); const sc = scene(im, rnd, { glare: true });
-    const card = photoCard(sc, sc.width, sc.height);
-    const wrap = document.createElement("div"); wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:#fff;display:flex;gap:8px;align-items:flex-start";
-    sc.style.height = "600px"; card.style.height = "600px"; im.style.height = "600px"; wrap.append(sc, card, im);
-    const m = artMatch(artPrints(card), ""); const p = document.createElement("pre"); p.textContent = "top " + m.cands.slice(0,3).map(x=>x.name).join(", ") + " d=" + m.d + " quad=" + (card.width !== sc.width); wrap.append(p);
-    document.body.appendChild(wrap);
-  }
-  if (qs.get("artshow")) addEventListener("load", () => setTimeout(() => artShow(qs.get("artshow")), 500));
   if (qs.get("arttest")) addEventListener("load", () => setTimeout(() => artTest(+qs.get("arttest")), 500));
   if (qs.get("fakecam")) fakeCam(qs.get("fakecam"));
 })();
