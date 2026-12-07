@@ -4682,6 +4682,19 @@ Store.onChange(() => {
     window.__fakecam = c.name + " " + c.set.name + " " + c.number;
     })();
   }
+
+  async function artShow(name) {
+    while (!Cat.ready) await pause(200); await loadArtIdx();
+    const c = Cat.byId.get(name) || Cat.cards.find(x => x.name === name); const im = await loadImg(cardImage(c));
+    const rnd = mulberry(1); const sc = scene(im, rnd, { glare: true });
+    const cvs = photoCards(sc, sc.width, sc.height);
+    const wrap = document.createElement("div"); wrap.style.cssText = "position:fixed;inset:0;z-index:99999;background:#fff;display:flex;gap:8px;align-items:flex-start";
+    for (const x of [sc, ...cvs]) { x.style.height = "560px"; wrap.append(x); }
+    im.style.height = "560px"; wrap.append(im);
+    const m = artMatchBest(cvs, ""); const p = document.createElement("pre"); p.textContent = "top " + m.cands.slice(0,3).map(x=>x.name).join(", ") + " d=" + m.d + " img " + im.naturalWidth + "x" + im.naturalHeight; wrap.append(p);
+    document.body.appendChild(wrap);
+  }
+  if (qs.get("artshow")) addEventListener("load", () => setTimeout(() => artShow(qs.get("artshow")), 500));
   if (qs.get("arttest")) addEventListener("load", () => setTimeout(() => artTest(+qs.get("arttest")), 500));
   if (qs.get("fakecam")) fakeCam(qs.get("fakecam"));
 })();
