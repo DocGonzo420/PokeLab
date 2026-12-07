@@ -211,8 +211,9 @@ def main():
     have = {}
     if os.path.exists(cpath):
         z = np.load(cpath, allow_pickle=False)
-        for i, k in enumerate(z["keys"]):
-            have[str(k)] = z["coefs"][i]
+        zk, zc = z["keys"], z["coefs"]      # read each array once (every z[...] reads the file again)
+        for i, k in enumerate(zk):
+            have[str(k)] = zc[i]
     rnd = random.Random(7)
     sample_ids = set(c["id"] for c in rnd.sample(cards, min(a.test, len(cards)))) if a.test else set()
 
