@@ -1,0 +1,410 @@
+/* Collection Builder: checklists for a Pokemon, a set or an illustrator, with each card's market price,
+   ticks for what you have and what it costs to finish. Kept in this browser (localStorage).
+   Reads Poke Lab's collection in the same browser to tick cards you already logged; never writes to it. */
+{
+"use strict";
+const K = window.CollCalc;
+const $ = s => document.querySelector(s);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+const money = K.money;
+const norm = K.norm;
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayOf = at => { if (!at) return ""; const m = typeof at === "string" && at.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/); const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(at); return isNaN(d) ? "" : MONTHS[d.getMonth()] + " " + d.getDate(); };
+const KIND = { pokemon: "Pokémon", set: "Set", artist: "Illustrator" };
+
+/* ---------- saved state ---------- */
+const KEY = "pokelab-collect-v1", PKEY = "pokelab-collect-prices-v1";
+let S; try { S = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { S = null; }
+if (!S || S.v !== 1) S = { v: 1, colls: [], fx: { rate: null, at: 0 } };
+let P; try { P = JSON.parse(localStorage.getItem(PKEY) || "null") || {}; } catch (e) { P = {}; }
+let saveT = 0, savePT = 0;
+function save() { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save on this phone (storage full?)"); } }, 120); }
+function saveP() {
+  clearTimeout(savePT);
+  savePT = setTimeout(() => {
+    const ids = Object.keys(P);
+    if (ids.length > 6000) { ids.sort((a, b) => (P[a].at || 0) - (P[b].at || 0)); for (const id of ids.slice(0, ids.length - 5000)) delete P[id]; }
+    try { localStorage.setItem(PKEY, JSON.stringify(P)); } catch (e) {}
+  }, 400);
+}
+const coll = id => S.colls.find(c => c.id === id);
+
+function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
+function sheet(html) { $("#sheet").innerHTML = `<div class="sheet" data-close-bg><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $("#sheet [role=dialog] button, #sheet [role=dialog] input, #sheet [role=dialog] select"); if (f) f.focus(); }
+function closeSheet() { $("#sheet").innerHTML = ""; }
+$("#sheet").addEventListener("click", e => { if (e.target.matches("[data-close-bg]") || e.target.closest("[data-close]")) closeSheet(); });
+addEventListener("keydown", e => { if (e.key === "Escape") closeSheet(); });
+
+/* ---------- catalogue ---------- */
+let CAT = null, catErr = null;
+const catReady = Promise.all([fetch("../cards.json").then(r => { if (!r.ok) throw new Error("cards " + r.status); return r.json(); }),
+  fetch("../collect.json").then(r => { if (!r.ok) throw new Error("collect " + r.status); return r.json(); })])
+  .then(([a, b]) => { CAT = K.buildCatalog(a, b); }).catch(e => { catErr = e; });
+function catImage(c, large) {
+  if (c.im === 0) return `https://images.pokemontcg.io/${c.setId}/${c.number}${large ? "_hires" : ""}.png`;
+  if (c.im === 1) return `https://images.scrydex.com/pokemon/${c.id}/${large ? "large" : "small"}`;
+  return large ? String(c.im).replace(/\/small$/, "/large").replace(/\.png$/, "_hires.png") : String(c.im || "");
+}
+
+/* ---------- Poke Lab's collection (read only) ---------- */
+let OWNED = new Map(), labCount = 0;
+async function readPokeLab() {
+  if (!window.indexedDB) return null;
+  if (indexedDB.databases) { try { const dbs = await indexedDB.databases(); if (!dbs.some(d => d.name === "poke-lab")) return null; } catch (e) {} }
+  const db = await new Promise((res, rej) => { const r = indexedDB.open("poke-lab"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onupgradeneeded = () => { r.transaction.abort(); }; });
+  try {
+    if (!db.objectStoreNames.contains("cards")) return null;
+    return await new Promise((res, rej) => { const q = db.transaction("cards").objectStore("cards").getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
+  } finally { db.close(); }
+}
+function labValue(r) {
+  const p = r.price; if (!p || p.ref || !p.usd) return null;
+  for (const k of [r.finish, "holofoil", "normal", "reverseHolofoil", ...Object.keys(p.usd)]) { const v = k && p.usd[k]; if (v && v.market > 0) return v.market; }
+  return null;
+}
+const labReady = readPokeLab().then(list => {
+  if (!list) return;
+  for (const r of list) {
+    if (r.lang || !r.cardId) continue; // English catalogue cards only
+    const ex = OWNED.get(r.cardId) || { qty: 0, finishes: [], value: null };
+    ex.qty += Math.max(1, r.qty || 1); if (r.finish) ex.finishes.push(r.finish);
+    ex.value = ex.value || labValue(r);
+    OWNED.set(r.cardId, ex); labCount++;
+  }
+}).catch(() => {});
+
+/* ---------- prices ---------- */
+async function getJSON(url, ms = 12000) {
+  const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), ms);
+  try { const r = await fetch(url, { signal: ctl.signal }); if (!r.ok) throw Object.assign(new Error("HTTP " + r.status), { status: r.status }); return await r.json(); }
+  finally { clearTimeout(t); }
+}
+async function loadFX() {
+  if (S.fx.rate && Date.now() - S.fx.at < 864e5) return;
+  try { const o = JSON.parse(localStorage.getItem("pokelab-fx") || "null"); if (o && o.rate > 0 && Date.now() - (o.at || 0) < 864e5) { S.fx = { rate: o.rate, at: o.at }; save(); return; } } catch (e) {}
+  for (const u of ["https://api.frankfurter.dev/v1/latest?base=EUR&symbols=USD", "https://api.frankfurter.app/latest?from=EUR&to=USD"]) {
+    try { const j = await getJSON(u, 8000); const r = j && j.rates && j.rates.USD; if (r > 0) { S.fx = { rate: r, at: Date.now() }; save(); return; } } catch (e) {}
+  }
+}
+function canonFinish(k) {
+  const s = String(k || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (s.includes("reverse")) return "reverseHolofoil";
+  if (s.includes("1stedition") || s.includes("firstedition")) return s.includes("holo") ? "1stEditionHolofoil" : "1stEditionNormal";
+  if (s.includes("unlimited")) return s.includes("holo") ? "unlimitedHolofoil" : "normal";
+  if (s.includes("holo")) return "holofoil";
+  return s === "normal" ? "normal" : k;
+}
+const n0 = v => typeof v === "number" && isFinite(v) && v > 0 ? v : null;
+function fromTCGdex(d) {
+  const pr = d && d.pricing; if (!pr) return null;
+  const u = {};
+  if (pr.tcgplayer) for (const [k, v] of Object.entries(pr.tcgplayer)) { if (v && typeof v === "object") u[canonFinish(k)] = { m: n0(v.marketPrice), l: n0(v.lowPrice), mid: n0(v.midPrice), h: n0(v.highPrice) }; }
+  const cm = pr.cardmarket;
+  const e = cm ? { t: n0(cm.trend), a30: n0(cm.avg30) } : null;
+  if (!Object.keys(u).length && !(e && (e.t || e.a30))) return null;
+  return { u, e, up: (pr.tcgplayer && pr.tcgplayer.updated) || (cm && cm.updated) || "", src: "TCGdex", at: Date.now() };
+}
+function fromPTCG(c) {
+  const u = {}; const tp = c.tcgplayer;
+  if (tp && tp.prices) for (const [k, v] of Object.entries(tp.prices)) u[canonFinish(k)] = { m: n0(v.market), l: n0(v.low), mid: n0(v.mid), h: n0(v.high) };
+  const cm = c.cardmarket && c.cardmarket.prices;
+  const e = cm ? { t: n0(cm.trendPrice), a30: n0(cm.avg30) } : null;
+  if (!Object.keys(u).length && !(e && (e.t || e.a30))) return null;
+  return { u, e, up: (tp && tp.updatedAt) || (c.cardmarket && c.cardmarket.updatedAt) || "", src: "pokemontcg.io", at: Date.now() };
+}
+const hasUsd = p => p && p.u && Object.values(p.u).some(v => v && v.m);
+const sameCard = (d, c) => { const a = norm(d && d.name), b = norm(c.name); return a && (a === b || a.split(" ")[0] === b.split(" ")[0]); };
+const STALE = 12 * 3600e3;
+let fetching = null;
+/* TCGdex first (updated daily, one call per card by its id), then pokemontcg.io in batches for the rest */
+async function fetchPrices(cards, force, onStep) {
+  const todo = cards.filter(c => force || !P[c.id] || Date.now() - (P[c.id].at || 0) > STALE || (P[c.id].none && Date.now() - P[c.id].at > 3600e3));
+  if (!todo.length) return { n: 0, reached: true };
+  let next = 0, done = 0, reached = false; const rest = [];
+  const worker = async () => {
+    while (next < todo.length) {
+      const c = todo[next++];
+      let p = null;
+      if (c.tdx) { try { const d = await getJSON("https://api.tcgdex.net/v2/en/cards/" + encodeURIComponent(c.tdx)); reached = true; if (sameCard(d, c)) p = fromTCGdex(d); } catch (e) { if (e && e.status) reached = true; } }
+      if (p) P[c.id] = p;
+      if (!hasUsd(p)) rest.push(c);
+      done++; if (onStep && done % 8 === 0) onStep(done, todo.length);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(6, todo.length) }, worker));
+  for (let i = 0; i < rest.length; i += 25) {
+    const chunk = rest.slice(i, i + 25);
+    const q = "(" + chunk.map(c => `id:"${c.id}"`).join(" OR ") + ")";
+    try {
+      const j = await getJSON(`https://api.pokemontcg.io/v2/cards?q=${encodeURIComponent(q)}&select=id,tcgplayer,cardmarket&pageSize=250`, 20000);
+      reached = true;
+      const got = new Set();
+      for (const d of (j.data || [])) {
+        const p = fromPTCG(d); if (!p) continue; got.add(d.id);
+        const have = P[d.id];
+        if (!have || have.none || (!hasUsd(have) && hasUsd(p)) || have.at < Date.now() - STALE) P[d.id] = have && !have.none && !hasUsd(have) && hasUsd(p) ? { ...p, e: have.e || p.e, src: "TCGdex and pokemontcg.io" } : p;
+      }
+      for (const c of chunk) if (!got.has(c.id) && !P[c.id]) P[c.id] = { none: true, at: Date.now() };
+    } catch (e) { /* keep what TCGdex gave */ }
+    if (onStep) onStep(done, todo.length);
+  }
+  saveP();
+  return { n: todo.length, reached };
+}
+
+/* ---------- views ---------- */
+let view = { name: "home" };
+let ui = { show: "all", sort: "number", newKind: "pokemon", q: "" };
+function route() {
+  const h = location.hash.slice(1);
+  if (h.startsWith("c=") && coll(h.slice(2))) view = { name: "coll", id: h.slice(2) };
+  else if (h === "new") view = { name: "new" };
+  else view = { name: "home" };
+  render();
+}
+addEventListener("hashchange", () => { closeSheet(); route(); });
+
+function render() {
+  const app = $("#app");
+  if (!CAT) {
+    app.innerHTML = catErr ? `<div class="panel"><h2>The card list didn't load</h2><p>Check your connection and reload. Once it has loaded with signal, this page works offline.</p><button class="btn" type="button" onclick="location.reload()">Reload</button></div>` : `<div class="panel muted">Loading the card list…</div>`;
+    return;
+  }
+  if (view.name === "new") return renderNew(app);
+  if (view.name === "coll") return renderColl(app);
+  renderHome(app);
+}
+
+function collRows(c) { return K.rows(CAT, c, { prices: P, owned: OWNED, fx: S.fx.rate }); }
+function cover(c, list) {
+  const pick = list.filter(r => r.value != null).sort((a, b) => b.value - a.value)[0] || list[0];
+  return pick ? catImage(pick.c, false) : "";
+}
+function renderHome(app) {
+  const items = S.colls.map(c => { const list = collRows(c); return { c, list, t: K.totals(list) }; });
+  app.innerHTML = `
+  <div class="panel">
+    <h2>Build a collection</h2>
+    <p style="margin:0 0 10px">Pick a Pokémon, a set or an illustrator. You get every card that fits with its market price, a box to tick as you get each one, and what it would cost to finish.</p>
+    <a class="btn primary" href="#new">New collection</a>
+    ${labCount ? `<p class="note">Cards in your Poke Lab binder on this browser (${labCount}) are ticked for you.</p>` : `<p class="note">Cards you've logged in <a href="../">Poke Lab</a> on this same browser are ticked for you.</p>`}
+  </div>
+  ${items.length ? `<div class="list" style="gap:8px">${items.map(({ c, list, t }) => {
+    const img = cover(c, list);
+    return `<a class="coll" href="#c=${esc(c.id)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="ph"></span>`}
+      <span><b>${esc(c.name)}</b><span class="m">${KIND[c.kind]} · ${t.have} of ${t.total} · ${t.pct}%</span><span class="bar"><i style="width:${t.pct}%"></i></span></span>
+      <span class="v">${t.need ? money(t.cost) : "Done"}<small>${t.need ? "to finish" + (t.missingUnpriced ? ", " + t.missingUnpriced + " unpriced" : "") : "all " + t.total + " cards"}</small></span></a>`;
+  }).join("")}</div>` : ""}`;
+}
+
+function renderNew(app) {
+  const kinds = [["pokemon", "Pokémon"], ["set", "Set"], ["artist", "Illustrator"]];
+  const ph = { pokemon: "Pokémon name or Pokédex number, like pikachu or 25", set: "Set name or code, like pitch black or PBL", artist: "Illustrator, like Mitsuhiro Arita" }[ui.newKind];
+  app.innerHTML = `<div class="panel">
+    <h2>New collection</h2>
+    <div class="seg" role="group" aria-label="Collect by">${kinds.map(([k, l]) => `<button type="button" data-kind="${k}" aria-pressed="${ui.newKind === k}">${l}</button>`).join("")}</div>
+    <input type="search" id="nq" style="margin-top:10px" placeholder="${esc(ph)}" value="${esc(ui.q)}" autocomplete="off" enterkeyhint="search" aria-label="${esc(ph)}">
+    <ul class="results" id="nres"></ul>
+    <p class="note">English cards through ${esc(CAT.sets[CAT.sets.length - 1].name)}. ${ui.newKind === "artist" ? "Illustrator credits come from the Pokémon TCG API and TCGdex; a few cards have none." : ui.newKind === "pokemon" ? "Every card that shows that Pokémon, tag teams included." : ""}</p>
+    <a class="btn ghost" href="#">Cancel</a>
+  </div>`;
+  const q = $("#nq");
+  const draw = () => {
+    ui.q = q.value;
+    let html = "";
+    if (ui.newKind === "pokemon") html = K.searchPokemon(CAT, q.value).map(p => `<li><button type="button" data-pick="${p.dex}"><b>${esc(p.name)}</b><span>#${p.dex} · ${p.cards.length} cards</span></button></li>`).join("");
+    else if (ui.newKind === "set") html = K.searchSets(CAT, q.value).map(s => `<li><button type="button" data-pick="${esc(s.id)}"><b>${esc(s.name)}</b><span>${esc(s.series)} · ${esc(String(s.released).slice(0, 4))} · ${CAT.list.filter(c => c.setId === s.id).length} cards</span></button></li>`).join("");
+    else html = K.searchArtists(CAT, q.value).map(a => `<li><button type="button" data-pick="${esc(a.key)}"><b>${esc(a.name)}</b><span>${a.cards.length} cards</span></button></li>`).join("");
+    $("#nres").innerHTML = html || (q.value ? `<li class="empty">Nothing matches that.</li>` : "");
+  };
+  q.addEventListener("input", draw); draw(); q.focus();
+  app.querySelectorAll("[data-kind]").forEach(b => b.addEventListener("click", () => { ui.newKind = b.dataset.kind; ui.q = ""; renderNew(app); }));
+  $("#nres").addEventListener("click", e => {
+    const b = e.target.closest("[data-pick]"); if (!b) return;
+    const key = b.dataset.pick;
+    let name = "";
+    if (ui.newKind === "pokemon") { const p = CAT.pokemon.find(x => String(x.dex) === key); name = p.name + " collection"; }
+    else if (ui.newKind === "set") name = CAT.sets.find(s => s.id === key).name;
+    else name = CAT.artists.find(a => a.key === key).name;
+    const c = { id: uid(), kind: ui.newKind, key: ui.newKind === "pokemon" ? Number(key) : key, name, created: Date.now(), series: "", rarity: "", secrets: true, useLab: true, checked: {}, hidden: {}, finish: {} };
+    S.colls.unshift(c); save(); ui.q = ""; ui.show = "all"; ui.sort = "number";
+    location.hash = "c=" + c.id;
+  });
+}
+
+function sortRows(list) {
+  const by = ui.sort;
+  const v = r => r.value != null ? r.value : (r.labValue != null ? r.labValue : -1);
+  const out = [...list];
+  if (by === "high") out.sort((a, b) => v(b) - v(a));
+  else if (by === "low") out.sort((a, b) => (v(a) < 0) - (v(b) < 0) || v(a) - v(b));
+  else if (by === "new") out.sort((a, b) => String(b.c.released).localeCompare(String(a.c.released)) || K.cmpNumber(a.c, b.c));
+  else if (by === "name") out.sort((a, b) => a.c.name.localeCompare(b.c.name) || K.cmpNumber(a.c, b.c));
+  return out; // "number": already in set and number order, oldest set first
+}
+let refreshNote = "";
+function renderColl(app) {
+  const c = coll(view.id); if (!c) { location.hash = ""; return; }
+  const list = collRows(c), t = K.totals(list);
+  const all = K.members(CAT, c);
+  const seriesList = [...new Set(all.map(x => x.series))];
+  const rarList = [...new Set(all.map(x => x.rarity).filter(Boolean))].sort();
+  const hiddenN = Object.keys(c.hidden || {}).filter(id => c.hidden[id]).length;
+  const secretN = all.filter(K.isSecret).length;
+  const shown = sortRows(list.filter(r => ui.show === "all" || (ui.show === "need" ? !r.have : r.have)));
+  const newest = list.reduce((m, r) => { const p = P[r.c.id]; return p && p.up && String(p.up) > m ? String(p.up) : m; }, "");
+  app.innerHTML = `
+  <div class="panel sum">
+    <div class="kind">${KIND[c.kind]}${c.series ? " · " + esc(c.series) : ""}${c.rarity ? " · " + esc(c.rarity) : ""}</div>
+    <h2>${esc(c.name)}</h2>
+    <div class="nums">
+      <div class="big"><span>${t.need ? "Cost to finish" : "Finished"}</span><b>${t.need ? money(t.cost) : "✓"}</b></div>
+      <div><span>Have</span><b>${t.have}/${t.total}</b></div>
+      <div><span>Worth now</span><b>${money(t.haveValue)}</b></div>
+    </div>
+    <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
+    <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} Full set at market: ${money(t.full)}.</p>
+  </div>
+  <div class="panel">
+    <div class="grid3">
+      <div class="field"><label for="fShow">Show</label><select id="fShow"><option value="all">All cards</option><option value="need">Cards I need</option><option value="have">Cards I have</option></select></div>
+      <div class="field"><label for="fSort">Sort</label><select id="fSort"><option value="number">Set and number</option><option value="new">Newest first</option><option value="high">Highest price</option><option value="low">Lowest price</option><option value="name">Name</option></select></div>
+      <div class="field"><span>&nbsp;</span><button class="btn" type="button" id="more">More</button></div>
+    </div>
+    <details style="margin-top:8px" ${c.series || c.rarity || c.secrets === false || hiddenN ? "open" : ""}><summary class="small" style="cursor:pointer;min-height:32px;font-weight:600">Narrow this collection</summary>
+      <div class="grid3" style="margin-top:6px">
+        ${seriesList.length > 1 ? `<div class="field"><label for="fSeries">Era</label><select id="fSeries"><option value="">All eras</option>${seriesList.map(s => `<option ${s === c.series ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>` : ""}
+        <div class="field"><label for="fRar">Rarity</label><select id="fRar"><option value="">All rarities</option>${rarList.map(s => `<option ${s === c.rarity ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
+      </div>
+      ${secretN ? `<label class="check"><input type="checkbox" id="fSecret" ${c.secrets !== false ? "checked" : ""}> Include cards numbered past the set size, like secret rares (${secretN})</label>` : ""}
+      <label class="check"><input type="checkbox" id="fLab" ${c.useLab !== false ? "checked" : ""}> Tick cards I have in Poke Lab on this browser</label>
+      ${hiddenN ? `<button class="btn small" type="button" id="unhide">Bring back ${hiddenN} hidden card${hiddenN === 1 ? "" : "s"}</button>` : ""}
+      <p class="note">These change the cost to finish. Hide a single card from its details.</p>
+    </details>
+  </div>
+  <div class="row" style="justify-content:space-between"><span class="small muted" id="pnote">${esc(refreshNote || (newest ? "Prices from TCGplayer via TCGdex, updated " + dayOf(newest) + "." : ""))}</span><button class="btn small" type="button" id="refresh">Refresh prices</button></div>
+  <div class="list" id="cards">${shown.length ? shown.map(rowHTML).join("") : `<div class="empty">${ui.show === "need" ? "Nothing left to get. Nice." : ui.show === "have" ? "No cards ticked yet." : "No cards fit. Try widening the filters above."}</div>`}</div>`;
+  $("#fShow").value = ui.show; $("#fSort").value = ui.sort;
+  $("#fShow").addEventListener("change", e => { ui.show = e.target.value; renderColl(app); });
+  $("#fSort").addEventListener("change", e => { ui.sort = e.target.value; renderColl(app); });
+  const fs = $("#fSeries"); if (fs) fs.addEventListener("change", e => { c.series = e.target.value; save(); renderColl(app); });
+  $("#fRar").addEventListener("change", e => { c.rarity = e.target.value; save(); renderColl(app); });
+  const sec = $("#fSecret"); if (sec) sec.addEventListener("change", e => { c.secrets = e.target.checked; save(); renderColl(app); });
+  $("#fLab").addEventListener("change", e => { c.useLab = e.target.checked; save(); renderColl(app); });
+  const uh = $("#unhide"); if (uh) uh.addEventListener("click", () => { c.hidden = {}; save(); renderColl(app); });
+  $("#refresh").addEventListener("click", () => loadPrices(c, true));
+  $("#more").addEventListener("click", () => moreSheet(c));
+  $("#cards").addEventListener("change", e => {
+    const b = e.target.closest("[data-tick]"); if (!b) return;
+    const id = b.dataset.tick; c.checked = c.checked || {};
+    c.checked[id] = b.checked ? 1 : 0;
+    // a tick that matches Poke Lab needs no override
+    if (c.useLab !== false && OWNED.has(id) === b.checked) delete c.checked[id];
+    if (c.useLab === false && !b.checked) delete c.checked[id];
+    save();
+    const keepY = scrollY; renderColl(app); scrollTo(0, keepY);
+  });
+  $("#cards").addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) cardSheet(c, b.dataset.open); });
+}
+function rowHTML(r) {
+  const c = r.c, v = r.value != null ? r.value : r.labValue;
+  const sub = [`${c.setName} ${c.number}${c.printedTotal && /^\d+$/.test(c.number) ? "/" + c.printedTotal : ""}`, c.rarity].filter(Boolean).join(" · ");
+  const fin = r.price ? (r.price.finish !== "normal" ? K.finLabel(r.price.finish) : "") : (r.labValue != null ? "Poke Lab price" : (P[c.id] ? "No price" : "…"));
+  return `<div class="card${r.have ? " have" : ""}">
+    <label class="tick"><input type="checkbox" data-tick="${esc(c.id)}" ${r.have ? "checked" : ""} aria-label="Have ${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}"></label>
+    <button type="button" data-open="${esc(c.id)}" aria-label="Details for ${esc(c.name)}" style="border:0;padding:0;background:none"><img src="${esc(catImage(c, false))}" alt="" loading="lazy"></button>
+    <span class="t" data-open="${esc(c.id)}"><b>${esc(c.name)}</b><span>${esc(sub)}</span>${r.fromLab && r.have ? `<span><span class="chip">In Poke Lab${r.own && r.own.qty > 1 ? " ×" + r.own.qty : ""}</span></span>` : ""}</span>
+    <span class="v" data-open="${esc(c.id)}">${money(v)}${fin ? `<small>${esc(fin)}</small>` : ""}</span>
+  </div>`;
+}
+const tcgSearch = q => `https://www.tcgplayer.com/search/pokemon/product?q=${encodeURIComponent(q)}`;
+const ebaySold = q => `https://www.ebay.com/sch/i.html?_nkw=${encodeURIComponent(q)}&LH_Sold=1&LH_Complete=1`;
+function cardSheet(coll, id) {
+  const c = CAT.byId.get(id); if (!c) return;
+  const p = P[id], own = OWNED.get(id);
+  const u = (p && p.u) || {};
+  const fins = Object.keys(u).filter(k => u[k] && (u[k].m || u[k].mid || u[k].l));
+  const cur = (coll.finish || {})[id] || "";
+  const r = K.rows(CAT, { ...coll, hidden: {} }, { prices: P, owned: OWNED, fx: S.fx.rate }).find(x => x.c.id === id);
+  const q = `${c.name} ${c.number}${c.printedTotal && /^\d+$/.test(c.number) ? "/" + c.printedTotal : ""} ${c.setName}`;
+  sheet(`<div class="detail"><img src="${esc(catImage(c, true))}" alt="${esc(c.name)}">
+    <div><h2>${esc(c.name)}</h2>
+      <div class="small muted">${esc(c.setName)} · ${esc(c.number)}${c.printedTotal ? "/" + c.printedTotal : ""}<br>${esc(c.rarity || "")}${c.artist ? "<br>Illus. " + esc(c.artist) : ""}${own ? `<br><span class="chip">In Poke Lab ×${own.qty}</span>` : ""}</div>
+      <div style="font:800 32px/1.1 var(--f-d);margin-top:8px">${money(r && (r.value != null ? r.value : r.labValue))}</div>
+      <div class="small muted">${r && r.price ? esc(K.finLabel(r.price.finish)) : ""}${p && p.up ? " · " + esc(dayOf(p.up)) : ""}${p && p.src ? " · " + esc(p.src) : ""}</div>
+    </div></div>
+    ${fins.length ? `<table style="margin-top:12px"><thead><tr><th>TCGplayer</th><th class="n">Market</th><th class="n">Low</th><th class="n">High</th></tr></thead><tbody>${fins.map(k => `<tr><td>${esc(K.finLabel(k))}</td><td class="n">${money(u[k].m)}</td><td class="n">${money(u[k].l)}</td><td class="n">${money(u[k].h)}</td></tr>`).join("")}</tbody></table>` : ""}
+    ${p && p.e && (p.e.t || p.e.a30) ? `<p class="note">Cardmarket trend €${(p.e.t || p.e.a30).toFixed(2)}${S.fx.rate ? " (about " + money((p.e.t || p.e.a30) * S.fx.rate) + ")" : ""}.</p>` : ""}
+    ${fins.length > 1 ? `<div class="field" style="margin-top:10px"><label for="cFin">Count this card as</label><select id="cFin"><option value="">Cheapest usual finish</option>${fins.map(k => `<option value="${k}" ${k === cur ? "selected" : ""}>${esc(K.finLabel(k))}</option>`).join("")}</select></div>` : ""}
+    <div class="row" style="margin-top:12px">
+      <a class="btn small" href="${esc(tcgSearch(q))}" target="_blank" rel="noopener">TCGplayer</a>
+      <a class="btn small" href="${esc(ebaySold(q))}" target="_blank" rel="noopener">eBay sold</a>
+      <button class="btn small" type="button" id="cHide">${(coll.hidden || {})[id] ? "Bring back" : "Hide from this collection"}</button>
+      <button class="btn small" type="button" data-close>Close</button>
+    </div>`);
+  const f = $("#cFin"); if (f) f.addEventListener("change", e => { coll.finish = coll.finish || {}; if (e.target.value) coll.finish[id] = e.target.value; else delete coll.finish[id]; save(); render(); });
+  $("#cHide").addEventListener("click", () => { coll.hidden = coll.hidden || {}; if (coll.hidden[id]) delete coll.hidden[id]; else coll.hidden[id] = 1; save(); closeSheet(); render(); toast(coll.hidden[id] ? "Hidden. Bring it back under Narrow this collection." : "Back in the collection"); });
+}
+function moreSheet(c) {
+  sheet(`<h2>${esc(c.name)}</h2>
+    <div class="field"><label for="mName">Name</label><input type="text" id="mName" value="${esc(c.name)}"></div>
+    <div class="list" style="margin-top:12px">
+      <button class="btn" type="button" id="mShare">Share what I still need</button>
+      <button class="btn" type="button" id="mTickAll">Tick every card shown</button>
+      <button class="btn" type="button" id="mClear">Clear my ticks</button>
+      <button class="btn" type="button" id="mDel" style="color:var(--accent)">Delete this collection</button>
+      <button class="btn ghost" type="button" data-close>Done</button>
+    </div>
+    <p class="note">Ticks you make here stay in this collection. They don't add cards to your Poke Lab binder.</p>`);
+  $("#mName").addEventListener("change", e => { const v = e.target.value.trim(); if (v) { c.name = v; save(); render(); } });
+  $("#mShare").addEventListener("click", async () => {
+    const text = K.wantList(c, collRows(c));
+    try { if (navigator.share) { await navigator.share({ title: c.name, text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(text); toast("Copied the list"); } catch (e) { sheet(`<h2>What I still need</h2><textarea style="width:100%;min-height:50vh" readonly>${esc(text)}</textarea><button class="btn" type="button" data-close>Close</button>`); }
+  });
+  $("#mTickAll").addEventListener("click", () => {
+    const list = collRows(c).filter(r => ui.show === "all" || (ui.show === "need" ? !r.have : r.have));
+    const before = JSON.stringify(c.checked || {});
+    c.checked = c.checked || {}; for (const r of list) c.checked[r.c.id] = 1;
+    save(); closeSheet(); render(); undoToast(`Ticked ${list.length} cards`, () => { c.checked = JSON.parse(before); save(); render(); });
+  });
+  $("#mClear").addEventListener("click", () => {
+    const before = JSON.stringify(c.checked || {});
+    c.checked = {}; save(); closeSheet(); render(); undoToast("Cleared your ticks", () => { c.checked = JSON.parse(before); save(); render(); });
+  });
+  $("#mDel").addEventListener("click", () => {
+    const i = S.colls.indexOf(c); S.colls.splice(i, 1); save(); closeSheet(); location.hash = "";
+    undoToast(`Deleted ${c.name}`, () => { S.colls.splice(i, 0, c); save(); location.hash = "c=" + c.id; });
+  });
+}
+function undoToast(msg, undo) {
+  const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status");
+  t.innerHTML = `${esc(msg)} <button type="button" style="margin-left:10px;background:none;border:0;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer;min-height:32px">Undo</button>`;
+  t.querySelector("button").addEventListener("click", () => { t.remove(); undo(); });
+  document.body.appendChild(t); setTimeout(() => t.remove(), 7000);
+}
+
+async function loadPrices(c, force) {
+  if (fetching) return;
+  const cards = K.scoped(CAT, { ...c, hidden: {} });
+  const btn = $("#refresh"); if (btn) btn.disabled = true;
+  let lastDraw = 0;
+  fetching = fetchPrices(cards, force, (d, n) => {
+    refreshNote = `Getting prices… ${d} of ${n}`;
+    const el = $("#pnote"); if (el) el.textContent = refreshNote;
+    if (Date.now() - lastDraw > 1500 && view.name === "coll") { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
+  });
+  const res = await fetching; fetching = null;
+  refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : "";
+  if (view.name === "coll" || view.name === "home") { const y = scrollY; render(); scrollTo(0, y); }
+}
+
+/* ---------- start ---------- */
+render();
+Promise.all([catReady, labReady, loadFX()]).then(() => {
+  route();
+  if (view.name === "coll") loadPrices(coll(view.id), false);
+});
+addEventListener("hashchange", () => { if (CAT && view.name === "coll") loadPrices(coll(view.id), false); });
+}
