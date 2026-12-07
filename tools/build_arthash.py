@@ -87,13 +87,14 @@ def pack(bits):
     return words
 
 
-# The hash that ships: whole card 8x8 (63 bits) + artwork 8x8 (63 bits), padded to 4 words.
-SHIP_K = 8
+# The hash that ships: whole card 11x11 (120 bits) + artwork 11x11 (120 bits), each padded to 4 words.
+SHIP_K = 11
+WORDS = 8
 
 
 def ship_words(c):
-    a = list(bits_of(c[0], SHIP_K)) + [0]
-    b = list(bits_of(c[1], SHIP_K)) + [0]
+    a = list(bits_of(c[0], SHIP_K)) + [0] * 8
+    b = list(bits_of(c[1], SHIP_K)) + [0] * 8
     return pack(a) + pack(b)
 
 
@@ -249,7 +250,6 @@ def main():
     print(f"failed: {len(failed)}", [c['url'] for c in failed[:10]], flush=True)
 
     # ---- write arthash.bin ----
-    WORDS = 4
     blob = bytearray(b"PLAH" + struct.pack("<BBHI", 1, WORDS, 0, len(cards)))
     missing = 0
     for c in cards:
@@ -278,10 +278,11 @@ def report(a, cards, have, sample_ids, samp_path, missing):
             parts.append(bits_of(co[1], ka))
         return np.packbits(np.concatenate(parts))
 
-    VARIANTS = {"card8+art8 (ships)": (8, 8), "art8 only": (0, 8), "card8 only": (8, 0), "card8+art11": (8, 11), "card11+art11": (11, 11)}
+    VARIANTS = {"card8+art8": (8, 8), "art8 only": (0, 8), "card8+art11": (8, 11), "card11+art11 (ships)": (11, 11), "card12+art12": (12, 12)}
     tables = {v: np.stack([variant_bits(co, *kk) for co in C]) for v, kk in VARIANTS.items()}
     # the same picture in two sets (reprints) counts as right: same art, same exact fingerprint
-    ship = tables["card8+art8 (ships)"]
+    ship = tables["card11+art11 (ships)"]
+    names_of = np.array([cards[i]["name"] for i in idx])
     rnd = random.Random(11)
     scen = [("mild", False), ("medium", False), ("hard", False), ("medium", True)]
     res = {v: {s: [] for s in scen} for v in VARIANTS}
@@ -292,7 +293,9 @@ def report(a, cards, have, sample_ids, samp_path, missing):
         if cid not in pos or not os.path.exists(samp_path(cid)):
             continue
         j = pos[cid]
-        same = np.all(ship == ship[j], axis=1)
+        # the same picture: identical fingerprint, or a reprint of it (same name, scanned a little differently)
+        clean = popcount_rows(np.bitwise_xor(ship, ship[j]))
+        same = (clean == 0) | ((names_of == names_of[j]) & (clean <= 24))
         im = to_rgb(open(samp_path(cid), "rb").read())
         for s in scen:
             d = damage(im, rnd, s[0], s[1])
@@ -303,14 +306,14 @@ def report(a, cards, have, sample_ids, samp_path, missing):
                 order = np.argsort(dist, kind="stable")
                 rank = next(r for r, o in enumerate(order) if same[o])
                 res[v][s].append(rank)
-                if v == "card8+art8 (ships)":
+                if v == "card11+art11 (ships)":
                     td = dist[same].min()
                     oth = dist[~same]
                     true_d[s].append(int(td))
                     imp_d[s].append(int(oth.min()))
             # upside down card, read upright: should look far from the right card
         d = im.rotate(180)
-        q = variant_bits(coefs(np.asarray(d)), 8, 8)
+        q = variant_bits(coefs(np.asarray(d)), 11, 11)
         flipped.append(int(popcount_rows(np.bitwise_xor(ship[j:j + 1], q))[0]))
 
     def pct(xs, p):
@@ -329,7 +332,7 @@ def report(a, cards, have, sample_ids, samp_path, missing):
             row.append(f"{(r == 0).mean() * 100:.1f}% / {(r < 5).mean() * 100:.1f}%" if len(r) else "-")
         L.append(f"| {v} | " + " | ".join(row) + " |")
     L += ["", f"Tested on {len(res['art8 only'][scen[0]])} cards.", "",
-          "Bits apart (of 126) for the shipped fingerprint, 10th / 50th / 90th percentile:", "",
+          "Bits apart (of 240) for the shipped fingerprint, 10th / 50th / 90th percentile:", "",
           "| Damage | right card | closest wrong card |", "|---|---|---|"]
     for s in scen:
         L.append(f"| {names[s]} | {pct(true_d[s], 10)} / {pct(true_d[s], 50)} / {pct(true_d[s], 90)} | {pct(imp_d[s], 10)} / {pct(imp_d[s], 50)} / {pct(imp_d[s], 90)} |")
@@ -338,8 +341,8 @@ def report(a, cards, have, sample_ids, samp_path, missing):
     L += ["Confident calls (shipped fingerprint) at a given cut-off: share of test reads called, and share of those that were wrong.", "",
           "| best within | lead over next | called | wrong |", "|---|---|---|---|"]
     allt = [(t, i) for s in scen for t, i in zip(true_d[s], imp_d[s])]
-    for cut in (24, 28, 32, 36):
-        for lead in (6, 10):
+    for cut in (44, 52, 60, 68):
+        for lead in (12, 18, 24):
             called = wrong = 0
             for t, i in allt:
                 best, second = min(t, i), max(t, i)
