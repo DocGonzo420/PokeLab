@@ -1,0 +1,45 @@
+name: Card picture fingerprints (arthash.bin)
+
+# Rebuilds arthash.bin, which lets the camera scanner recognise a card by its artwork, whenever the
+# card list or the builder changes on a pull-request branch, and commits it back to that branch so it
+# is reviewed and merged with the rest of the change. Never runs on main.
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["cards.json", "tools/build_arthash.py", ".github/workflows/arthash.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: arthash-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.2.6 pillow==11.2.1
+      - name: Reuse fingerprints of cards already done
+        uses: actions/cache@v4
+        with:
+          path: .arthash-cache
+          key: arthash-v1-${{ hashFiles('cards.json', 'tools/build_arthash.py') }}
+          restore-keys: arthash-v1-
+      - name: Build
+        run: python3 tools/build_arthash.py --cards cards.json --out arthash.bin --cache .arthash-cache --test 600 --report tools/arthash-report.md
+      - name: Commit the result to this branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add arthash.bin tools/arthash-report.md
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "Rebuild card picture fingerprints"
+          git push origin HEAD:${GITHUB_REF_NAME}

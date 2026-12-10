@@ -1220,7 +1220,7 @@ function ocrWorker(onStatus) {
   return OCR.loading;
 }
 /* live camera scan: reads the collector number from the video, like a barcode scanner */
-const Scan = { stream: null, track: null, run: 0, torch: false, caps: {}, focusTimer: 0, toldFocus: false, skipKey: "", skipSeen: 0, added: 0, lastName: "", recent: [], fresh: "", hold: false };
+const Scan = { stream: null, track: null, run: 0, torch: false, caps: {}, focusTimer: 0, toldFocus: false, skipKey: "", skipIdx: -1, skipSeen: 0, added: 0, lastName: "", recent: [], fresh: "", hold: false };
 const scanKey = n => String(n || "").replace(/[^0-9A-Z\/]/gi, "").toUpperCase();
 function scanAddedMsg() { return `Added ${Scan.lastName}${Scan.added > 1 ? ` (${Scan.added} so far)` : ""}. Put the next card in the frame${scanShotMode() ? " and tap Scan card" : ""}.`; }
 const scanShotMode = () => ScanPrefs.mode === "shot";
@@ -1258,13 +1258,28 @@ async function scanShot(btn) {
     if (run !== Scan.run) return;
   }
   if (r.number && r.cands.length) return scanFound(run, card, text, r, w);
-  /* no number read: keep the photo and search, then come back to the camera after Add */
+  /* no number read: match the picture and the name instead, then come back to the camera after Add */
+  let m = null;
+  if (!isAsia() && w) {
+    hint.textContent = "Can't read the number. Matching the picture…";
+    try {
+      await loadArtIdx();
+      const nameText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || "";
+      if (run !== Scan.run) return;
+      let alt = null;
+      if (Scan.quad) { const q = Scan.quad; Scan.quad = null; try { alt = scanCrop(video, $("#scanBox"), $("#scanFrame")); } catch (e) {} Scan.quad = q; }
+      m = artMatchBest([card, alt], nameText);
+    } catch (e) { m = null; }
+    if (run !== Scan.run) return;
+    if (m && !m.cands.length) m = null;
+  }
   const blob = await canvasBlob(card);
   if (run !== Scan.run) return;
   Scan.run++; clearTimeout(Scan.idleTimer); Scan.idleTimer = setTimeout(stopScan, 60000);
   if (add.url) URL.revokeObjectURL(add.url);
   add.photoBlob = blob; add.blob = blob; add.url = URL.createObjectURL(blob);
-  add.ocr = { number: "", live: true, key: "" }; add.cands = []; add.chosen = null; add.searchQ = "";
+  add.ocr = m ? { number: "", live: true, key: "", by: "art", sure: m.sure, same: m.groupLen } : { number: "", live: true, key: "" };
+  add.cands = m ? m.cands : []; add.chosen = m && m.sure ? m.cands[0] : null; add.searchQ = "";
   add.step = "review"; renderAdd();
 }
 /* frame size and place (in % of the camera box), camera zoom and focus are remembered, so a scanner stand only needs setting once */
@@ -1826,6 +1841,227 @@ async function autoFrameLoop(run) {
     box.classList.add("found");
   }
 }
+/* ---------- recognising a card by its picture ----------
+   arthash.bin holds a 240-bit fingerprint of every English card's picture (built by tools/build_arthash.py):
+   the whole card and its artwork window, each shrunk to 32 x 32 grey, cosine-transformed, and the lowest
+   11 x 11 frequencies kept as above/below their middle value. The camera picture gets the same sums, and
+   the cards whose fingerprints differ in the fewest bits are the likely ones. Used when the number can't
+   be read, and to pick the right set when it can. */
+const ArtIdx = { ready: false, failed: false, words: null, has: null, loading: null };
+const ART_BOX = [0.08, 0.10, 0.92, 0.55];
+const ART_K = 11, ART_W = 8, ART_SURE = 60, ART_LEAD = 16, ART_NAMED = 76, ART_SAME = 16;
+function fnv1a(s) {
+  let h = 0x811c9dc5; const b = new TextEncoder().encode(s);
+  for (const x of b) { h ^= x; h = Math.imul(h, 0x01000193) >>> 0; }
+  return h >>> 0;
+}
+function loadArtIdx() {
+  if (ArtIdx.ready || ArtIdx.failed) return Promise.resolve(ArtIdx.ready);
+  if (ArtIdx.loading) return ArtIdx.loading;
+  ArtIdx.loading = (async () => {
+    try {
+      for (let k = 0; !Cat.ready && k < 150; k++) await pause(200);
+      if (!Cat.ready) throw new Error("no catalogue");
+      const r = await fetch("arthash.bin"); if (!r.ok) throw new Error("arthash " + r.status);
+      const buf = await r.arrayBuffer(), dv = new DataView(buf);
+      if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== "PLAH") throw new Error("arthash format");
+      const W = dv.getUint8(5), n = dv.getUint32(8, true), rec = 4 + W * 4;
+      if (W !== ART_W || buf.byteLength < 12 + n * rec) throw new Error("arthash size");
+      /* line the fingerprints up with the card list by each card's id, so a newer card list still works */
+      const at = new Map();
+      for (let k = 0; k < n; k++) at.set(dv.getUint32(12 + k * rec, true), k);
+      const N = Cat.cards.length, words = new Uint32Array(N * ART_W), has = new Uint8Array(N);
+      for (let i = 0; i < N; i++) {
+        const key = fnv1a(Cat.cards[i].id);
+        const k = i < n && dv.getUint32(12 + i * rec, true) === key ? i : at.get(key);
+        if (k == null) continue;
+        let any = 0;
+        for (let j = 0; j < ART_W; j++) { const v = dv.getUint32(12 + k * rec + 4 + j * 4, true); words[i * ART_W + j] = v; any |= v; }
+        has[i] = any ? 1 : 0;
+      }
+      Object.assign(ArtIdx, { words, has, ready: true });
+      return true;
+    } catch (e) { ArtIdx.failed = true; return false; }
+  })();
+  return ArtIdx.loading;
+}
+/* weights that average source pixels lo..hi into n equal cells (the same as area_weights in the builder) */
+function areaWeights(nSrc, lo, hi, n) {
+  const out = [], step = (hi - lo) / n;
+  for (let i = 0; i < n; i++) {
+    const a = lo + i * step, b = a + step, cell = [];
+    let tot = 0;
+    for (let j = Math.max(0, Math.floor(a)); j < Math.min(nSrc, Math.ceil(b)); j++) {
+      const ov = Math.min(b, j + 1) - Math.max(a, j);
+      if (ov > 0) { cell.push(j, ov); tot += ov; }
+    }
+    for (let k = 1; k < cell.length; k += 2) cell[k] /= tot;
+    out.push(cell);
+  }
+  return out;
+}
+const ART_DCT = (() => { const d = []; for (let u = 0; u < ART_K; u++) { const r = new Float64Array(32); for (let x = 0; x < 32; x++) r[x] = Math.cos((2 * x + 1) * u * Math.PI / 64); d.push(r); } return d; })();
+function artBits(g, W, H, box) {
+  const wy = areaWeights(H, box[1] * H, box[3] * H, 32), wx = areaWeights(W, box[0] * W, box[2] * W, 32);
+  /* rows first: each source row averaged into 32 columns, then the rows into 32 */
+  const y0 = Math.max(0, Math.floor(box[1] * H)), y1 = Math.min(H, Math.ceil(box[3] * H));
+  const cols = new Float64Array(H * 32);
+  for (let y = y0; y < y1; y++) for (let c = 0; c < 32; c++) {
+    const cell = wx[c]; let s = 0;
+    for (let k = 0; k < cell.length; k += 2) s += g[y * W + cell[k]] * cell[k + 1];
+    cols[y * 32 + c] = s;
+  }
+  const sq = new Float64Array(1024);
+  for (let r = 0; r < 32; r++) { const cell = wy[r]; for (let c = 0; c < 32; c++) { let s = 0; for (let k = 0; k < cell.length; k += 2) s += cols[cell[k] * 32 + c] * cell[k + 1]; sq[r * 32 + c] = s; } }
+  /* the lowest frequencies: D * sq * D' */
+  const K = ART_K, t = new Float64Array(K * 32), co = [];
+  for (let u = 0; u < K; u++) for (let x = 0; x < 32; x++) { let s = 0; for (let y = 0; y < 32; y++) s += ART_DCT[u][y] * sq[y * 32 + x]; t[u * 32 + x] = s; }
+  for (let u = 0; u < K; u++) for (let v = 0; v < K; v++) { let s = 0; for (let x = 0; x < 32; x++) s += t[u * 32 + x] * ART_DCT[v][x]; co.push(s); }
+  const vals = co.slice(1), so = [...vals].sort((a, b) => a - b), h = so.length >> 1;
+  const med = so.length % 2 ? so[h] : (so[h - 1] + so[h]) / 2;
+  const w = new Array(ART_W / 2).fill(0); vals.forEach((v, i) => { if (v > med) w[i >> 5] |= 1 << (i & 31); });
+  return w.map(x => x >>> 0);
+}
+/* fingerprint of a flattened card picture, as it lies and turned upside down */
+function artPrints(cv) {
+  const W = cv.width, H = cv.height; if (W < 16 || H < 16) return null;
+  const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const g = new Float64Array(W * H);
+  for (let i = 0, p = 0; i < g.length; i++, p += 4) g[i] = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+  const up = [...artBits(g, W, H, [0, 0, 1, 1]), ...artBits(g, W, H, ART_BOX)];
+  g.reverse();
+  const down = [...artBits(g, W, H, [0, 0, 1, 1]), ...artBits(g, W, H, ART_BOX)];
+  return [up, down];
+}
+const pop32 = x => { x -= (x >>> 1) & 0x55555555; x = (x & 0x33333333) + ((x >>> 2) & 0x33333333); return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24; };
+function artDist(i, q) {
+  const w = ArtIdx.words, o = i * ART_W; let d = 0;
+  for (let j = 0; j < ART_W; j++) d += pop32(w[o + j] ^ q[j]);
+  return d;
+}
+const artKeyOf = c => { if (!ArtIdx.ready || !c) return ""; const i = Cat.cards.indexOf(c); return i < 0 || !ArtIdx.has[i] ? "" : Array.from(ArtIdx.words.subarray(i * ART_W, i * ART_W + ART_W)).join("."); };
+/* the closest cards to a picture: [{ i, d }], best first, in whichever way up fits better */
+function artRank(prints, limit = 40) {
+  if (!ArtIdx.ready || !prints) return { list: [], q: null };
+  let best = null;
+  for (const q of prints) {
+    const top = []; let worst = 999;
+    for (let i = 0; i < Cat.cards.length; i++) {
+      if (!ArtIdx.has[i]) continue;
+      const d = artDist(i, q);
+      if (top.length < limit || d < worst) {
+        let k = top.length; top.push(null);
+        while (k > 0 && top[k - 1].d > d) { top[k] = top[k - 1]; k--; }
+        top[k] = { i, d }; if (top.length > limit) top.pop();
+        worst = top[top.length - 1].d;
+      }
+    }
+    if (!best || (top[0] && (!best.list[0] || top[0].d < best.list[0].d))) best = { list: top, q };
+  }
+  return best;
+}
+/* card names that show up in read text, Poke Lab Live style: every word of the name is there (one slip allowed in long words) */
+const NameIdx = { byWord: null };
+function nameHits(text) {
+  if (!Cat.ready || !text) return new Map();
+  if (!NameIdx.byWord) {
+    const by = new Map();
+    for (const c of Cat.cards) for (const wd of c.n.split(" ")) if (wd.length >= 3) { let s = by.get(wd); if (!s) by.set(wd, s = new Set()); s.add(c.n); }
+    NameIdx.byWord = by;
+  }
+  const near = (a, b) => {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, e = 0;
+    while (i < a.length && j < b.length) {
+      if (a[i] === b[j]) { i++; j++; continue; }
+      if (++e > 1) return false;
+      if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+    }
+    return e + (a.length - i) + (b.length - j) <= 1;
+  };
+  const toks = new Set(norm(text).split(" ").filter(t => t.length >= 3)), seen = new Set();
+  const found = t => toks.has(t) || (t.length >= 6 && [...toks].some(x => near(x, t)));
+  const out = new Map();
+  for (const t of toks) for (const [wd, names] of NameIdx.byWord) {
+    if (wd !== t && !(wd.length >= 6 && near(wd, t))) continue;
+    for (const n of names) {
+      if (seen.has(n)) continue; seen.add(n);
+      const parts = n.split(" ").filter(p => p.length >= 3);
+      if (parts.length && parts.every(found)) out.set(n, parts.join("").length);
+    }
+  }
+  /* keep only the longest names (Charizard ex beats Charizard), as Poke Lab Live does */
+  const top = Math.max(0, ...out.values());
+  for (const [n, l] of out) if (l < top) out.delete(n);
+  return out;
+}
+/* put the picture and any name read together: { cands, sure, key, d } */
+function artMatch(prints, text, numHint) {
+  const names = nameHits(text || "");
+  const ar = artRank(prints);
+  const sc = new Map();
+  const add = (i, d) => {
+    const c = Cat.cards[i]; let s = d;
+    if (names.has(c.n)) s -= 40;
+    if (numHint && c.nn === numHint) s -= 14;
+    if (!sc.has(i) || sc.get(i).s > s) sc.set(i, { i, d, s, named: names.has(c.n) });
+  };
+  for (const x of ar.list) add(x.i, x.d);
+  if (names.size) for (let i = 0; i < Cat.cards.length; i++) if (names.has(Cat.cards[i].n)) add(i, ArtIdx.ready && ArtIdx.has[i] && ar.q ? artDist(i, ar.q) : 120);
+  const all = [...sc.values()].sort((a, b) => a.s - b.s || (Cat.cards[b.i].set.released > Cat.cards[a.i].set.released ? 1 : -1));
+  if (!all.length) return { cands: [], sure: false, key: "", d: 999, q: ar.q, groupLen: 0 };
+  const top = all[0], topC = Cat.cards[top.i];
+  /* reprints share their picture: the same picture (and name) counts as one answer, shown together */
+  /* when the picture is no help but the name was read, every printing of that name goes together */
+  const byName = top.named && top.d > ART_NAMED;
+  const same = x => Cat.cards[x.i].n === topC.n && (byName || x.d <= top.d + ART_SAME);
+  const group = all.filter(same), rest = all.filter(x => !same(x));
+  const next = rest[0];
+  const lead = next ? next.s - top.s : 999;
+  /* sure: a close picture well ahead of the rest; a read name the picture agrees with; or a read name with only a few printings */
+  const sure = (ArtIdx.ready && ((top.d <= ART_SURE && lead >= ART_LEAD) || (top.named && top.d <= ART_NAMED && lead >= 12)))
+    || (top.named && names.size === 1 && group.length <= 4 && lead >= 12);
+  return { cands: [...group, ...rest].slice(0, 12).map(x => Cat.cards[x.i]), sure, q: ar.q, groupLen: group.length, key: "art:" + topC.n + ":" + (top.d < 120 ? artKeyOf(topC) : ""), d: top.d, named: top.named };
+}
+/* reorder cards with the same number by how much they look like the picture, so the right set comes first */
+function artSort(cands, prints) {
+  if (!ArtIdx.ready || !prints || cands.length < 2) return cands;
+  const ar = artRank(prints, 1); if (!ar.q) return cands;
+  const ds = new Map(cands.map(c => { const i = Cat.cards.indexOf(c); return [c, i >= 0 && ArtIdx.has[i] ? artDist(i, ar.q) : 999]; }));
+  const best = Math.min(...ds.values());
+  if (best > ART_NAMED) return cands;
+  return [...cands].sort((a, b) => (ds.get(a) <= best + ART_SAME ? 0 : 1) - (ds.get(b) <= best + ART_SAME ? 0 : 1));
+}
+/* the card in a whole photo: laid flat along its edges if they're found, and the photo as it is */
+function photoCards(src, sw, sh) {
+  const out = [];
+  const k = 320 / Math.max(sw, sh), small = document.createElement("canvas");
+  small.width = Math.round(sw * k); small.height = Math.round(sh * k);
+  const g = small.getContext("2d", { willReadFrequently: true }); g.imageSmoothingQuality = "high"; g.drawImage(src, 0, 0, small.width, small.height);
+  let quad = null; try { quad = findQuad(small); } catch (e) {}
+  if (quad) {
+    const q = quad.pts.map(p => ({ x: p.x / 100 * sw, y: p.y / 100 * sh }));
+    const ch = (Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y) + Math.hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2;
+    const h = Math.round(Math.min(1100, Math.max(300, ch))), w = Math.round(h * 63 / 88);
+    try { const flat = flattenQuad(src, sw, sh, q, w, h); if (flat) out.push(flat); } catch (e) {}
+  }
+  const cv = document.createElement("canvas"), s = Math.min(1, 1100 / Math.max(sw, sh));
+  cv.width = Math.round(sw * s); cv.height = Math.round(sh * s); cv.getContext("2d").drawImage(src, 0, 0, cv.width, cv.height);
+  out.push(cv);
+  return out;
+}
+/* match each way of cutting out the card and keep the closest */
+function artMatchBest(cvs, text, numHint) {
+  let best = null;
+  for (const x of cvs) {
+    const cv = typeof x === "function" ? x() : x;
+    if (!cv) continue;
+    const m = artMatch(artPrints(cv), text, numHint);
+    if (!best || (m.sure && !best.sure) || (m.sure === best.sure && m.d < best.d)) best = { ...m, cv };
+    if (best.sure) break;
+  }
+  return best;
+}
 function stopScan() {
   Scan.run++;
   if (Scan.stream) Scan.stream.getTracks().forEach(t => t.stop());
@@ -1914,36 +2150,71 @@ async function scanLoop(run) {
     catch (e) { if (run === Scan.run) hint.textContent = `The ${langName(scanLang())} card list couldn't load, so cards can't be matched yet. Check your connection and start the scan again.`; return; }
     if (run !== Scan.run) return;
   }
+  /* the picture fingerprints load in the background; until then only the number is read */
+  if (!isAsia()) loadArtIdx();
   if (scanShotMode()) { hint.textContent = Scan.added ? scanAddedMsg() : "Line the card up in the frame, then tap Scan card."; return; }
-  const guide = autoFrameOn() ? "Put a card in view. The frame finds it, then the number is read." : "Line the frame up with the card, with the card number inside the yellow box.";
-  hint.textContent = Scan.skipKey ? scanAddedMsg() : guide;
-  let started = Date.now(), last = "", warned = false;
+  const guide = autoFrameOn() ? "Put a card in view. The frame finds it, then reads the number or matches the picture." : "Line the frame up with the card, with the card number inside the yellow box.";
+  const skipping = () => !!Scan.skipKey || Scan.skipIdx >= 0;
+  hint.textContent = skipping() ? scanAddedMsg() : guide;
+  let started = Date.now(), last = "", warned = false, lastNum = Date.now(), lastArt = "", nameText = "", nameAt = 0, tick = 0;
   Scan.skipSeen = Date.now();
   while (run === Scan.run) {
     if (document.hidden || video.readyState < 2 || Scan.hold) { await pause(300); continue; }
     const card = scanCrop(video, box, frame); if (!card) { await pause(200); continue; }
+    /* no number for a moment: every other look reads the name line instead, as Poke Lab Live does */
+    const useArt = !isAsia() && ArtIdx.ready, noNum = !last && Date.now() - lastNum > 1500;
+    const readName = useArt && noNum && ++tick % 2 === 0;
     let r = null, text = "";
-    try { Scan.alt = !Scan.alt; text = ((await w.recognize(firstStrip(card, Scan.alt))).data.text) || ""; r = matchOCR(text); } catch (e) {}
+    try {
+      if (readName) { nameText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || ""; nameAt = Date.now(); }
+      else { Scan.alt = !Scan.alt; text = ((await w.recognize(firstStrip(card, Scan.alt))).data.text) || ""; r = matchOCR(text); }
+    } catch (e) {}
     if (run !== Scan.run) return;
     if (r && r.number && r.cands.length && Scan.skipKey && scanKey(r.number) === Scan.skipKey) {
       /* the card that was just added is still in the frame: wait for the next one */
-      Scan.skipSeen = Date.now(); last = ""; started = Date.now(); box.classList.remove("seen");
+      Scan.skipSeen = Date.now(); last = ""; lastArt = ""; started = lastNum = Date.now(); box.classList.remove("seen");
       await pause(150); continue;
     }
     if (r && r.number && r.cands.length) {
       const key = scanKey(r.number);
-      Scan.skipKey = "";
+      Scan.skipKey = ""; Scan.skipIdx = -1; lastNum = Date.now(); lastArt = "";
       if (key === last) return scanFound(run, card, text, r, w);
       last = key; box.classList.add("seen"); hint.textContent = `Reading ${r.number}… hold still`;
-    } else if (!last || !isAsia()) {
+    } else if (!readName && (!last || !isAsia())) {
       /* (Asian cards alternate two readings of the small number, so one missed reading doesn't clear the last one) */
       if (last) hint.textContent = warned ? hint.textContent : guide;
       last = ""; box.classList.remove("seen");
-      if (Scan.skipKey && Date.now() - Scan.skipSeen > 2500) { Scan.skipKey = ""; started = Date.now(); }
     }
-    if (!warned && !Scan.skipKey && Date.now() - started > 12000) { warned = true; hint.textContent = "Can't read the number yet. Try more light, hold the card flat, or tap Scan now."; }
+    if (useArt && noNum) {
+      /* the number won't come: recognise the card by its picture, helped by the name if it was read */
+      const nt = Date.now() - nameAt < 3000 ? nameText : "";
+      /* if the outline gave a poor match, try the plain frame too (the outline may have caught an inner edge) */
+      const alt = () => { if (!Scan.quad) return null; const q = Scan.quad; Scan.quad = null; try { return scanCrop(video, box, frame); } catch (e) { return null; } finally { Scan.quad = q; } };
+      const m = artMatchBest([card, alt], nt);
+      if (Scan.skipIdx >= 0 && m.q && ArtIdx.has[Scan.skipIdx] && artDist(Scan.skipIdx, m.q) <= Math.min(ART_NAMED, m.d + ART_SAME)) {
+        /* still the card that was just added */
+        Scan.skipSeen = Date.now(); lastArt = ""; started = Date.now();
+      } else if (m.sure && m.cands.length) {
+        if (m.key === lastArt) return artFound(run, m.cv, m);
+        lastArt = m.key; box.classList.add("seen"); hint.textContent = `Found ${m.cands[0].name} by its picture… hold still`;
+      } else lastArt = "";
+    }
+    if (skipping() && Date.now() - Scan.skipSeen > 2500) { Scan.skipKey = ""; Scan.skipIdx = -1; started = Date.now(); }
+    if (!warned && !skipping() && Date.now() - started > 12000) { warned = true; hint.textContent = "Can't read this card yet. Try more light, hold the card flat, or tap Scan now to pick from the closest matches."; }
     await pause(120);
   }
+}
+/* found by its picture (and name): show the closest cards, reprints with the same picture first */
+async function artFound(run, card, m) {
+  const blob = await canvasBlob(card);
+  if (run !== Scan.run) return;
+  Scan.run++; clearTimeout(Scan.idleTimer); Scan.idleTimer = setTimeout(stopScan, 60000);
+  try { navigator.vibrate && navigator.vibrate(40); } catch (e) {}
+  if (add.url) URL.revokeObjectURL(add.url);
+  add.photoBlob = blob; add.blob = blob; add.url = URL.createObjectURL(blob);
+  add.ocr = { number: "", live: true, key: "", by: "art", sure: m.sure, same: m.groupLen };
+  add.cands = m.cands; add.chosen = m.cands[0] || null; add.searchQ = "";
+  add.step = "review"; renderAdd();
 }
 async function scanFound(run, card, stripText, r, w) {
   $("#scanHint").textContent = `Read ${r.number}. Finding the card…`;
@@ -1958,7 +2229,9 @@ async function scanFound(run, card, stripText, r, w) {
   if (add.url) URL.revokeObjectURL(add.url);
   add.photoBlob = blob; add.blob = blob; add.url = URL.createObjectURL(blob);
   add.ocr = { number: r.number, live: true, key: scanKey(r.number) };
-  add.cands = both.cands.length ? both.cands : r.cands; add.chosen = add.cands[0] || null;
+  add.cands = both.cands.length ? both.cands : r.cands;
+  if (!isAsia() && ArtIdx.ready) try { add.cands = artSort(add.cands, artPrints(card)); } catch (e) {}
+  add.chosen = add.cands[0] || null;
   add.step = "review"; renderAdd();
 }
 async function readByOCR(blob, onStatus) {
@@ -2535,7 +2808,7 @@ function resetAdd() { Object.assign(add, { manualName: null, manualNum: null, bl
 resetAdd();
 const CONDS = [["", "Not set"], ["9", "Near Mint, looks perfect (about 9)"], ["8", "Near Mint, tiny flaw (about 8)"], ["6", "Lightly played (about 6)"], ["4", "Moderately played (about 4)"], ["2", "Heavily played or damaged (about 2)"]];
 const condOptions = g => CONDS.map(([v, l]) => `<option value="${v}" ${String(g ?? "") === v ? "selected" : ""}>${l}</option>`).join("");
-function openAdd() { if (collById(view.coll)) setAddTo(view.coll); stopScan(); binderClear(); Object.assign(Scan, { skipKey: "", added: 0, lastName: "", recent: [], fresh: "", hold: false }); Strip.sel = ""; resetAdd(); renderAdd(); $("#addSheet").showModal(); }
+function openAdd() { if (collById(view.coll)) setAddTo(view.coll); stopScan(); binderClear(); Object.assign(Scan, { skipKey: "", skipIdx: -1, added: 0, lastName: "", recent: [], fresh: "", hold: false }); Strip.sel = ""; resetAdd(); renderAdd(); $("#addSheet").showModal(); }
 $("#addSheet").addEventListener("close", () => { stopScan(); binderClear(); });
 function renderAdd() {
   const b = $("#addBody");
@@ -2601,12 +2874,12 @@ function renderAdd() {
   if (add.step === "pick") {
     const listed = scanLang() !== "other", live = scanUsable() && !aiOn && listed, binderOk = ocrUsable() && !aiOn && listed;
     b.innerHTML = `
-      <p class="muted" style="margin:0">${aiOn ? "Photograph the front of the card, flat and filling most of the frame. Claude reads the name, number and set, then checks condition." : ocrUsable() ? "Photograph the front of the card, flat, straight on and filling most of the frame. The app reads the collector number at the bottom to find it." : "Add a photo of the front, then find the card by name or number."}</p>
+      <p class="muted" style="margin:0">${aiOn ? "Photograph the front of the card, flat and filling most of the frame. Claude reads the name, number and set, then checks condition." : ocrUsable() ? "Photograph the front of the card, flat, straight on and filling most of the frame. The app reads the collector number at the bottom, or matches the artwork if the number won't read." : "Add a photo of the front, then find the card by name or number."}</p>
       ${add.err ? `<p class="add-err" role="alert">${esc(add.err)}</p>` : ""}
       <div class="field"><label for="langSel">Card language</label><select id="langSel">${LANGS.map(([k, l]) => `<option value="${k}" ${k === scanLang() ? "selected" : ""}>${l}</option>`).join("")}</select><p class="src" id="langNote" style="margin:4px 0 0"></p></div>
       ${addToField()}
       <div class="pickers">
-        ${live ? `<button class="picker wide" type="button" id="scanBtn">Scan with camera<small>Hold the card up and the number is read live</small></button>` : ""}
+        ${live ? `<button class="picker wide" type="button" id="scanBtn">Scan with camera<small>Hold the card up. It reads the number, or matches the picture</small></button>` : ""}
         <label class="picker">Take photo<small>Camera</small><input id="camIn" type="file" accept="image/*" capture="environment"></label>
         <label class="picker">Choose photo<small>From your library</small><input id="libIn" type="file" accept="image/*"></label>
         ${binderOk ? `<label class="picker full">Binder page<small>A whole page of cards in one photo</small><input id="binIn" type="file" accept="image/*" multiple></label>` : ""}
@@ -2630,7 +2903,12 @@ function renderAdd() {
     if (r.isPokemonCard === false) statusHtml += `<span class="err">This doesn't look like a Pokémon card.</span>`;
     else if (r.language && !/english/i.test(r.language) && scanLang() === "en") statusHtml += `<span class="err">This looks like a ${esc(r.language)} card. To log it in its own language, go back and set Card language first.</span>`;
   } else if (add.ocr) {
-    statusHtml = add.ocr.number
+    const again = add.ocr.live ? `<span><button class="btn small" type="button" id="rescanBtn">Scan again</button></span>` : "";
+    statusHtml = add.ocr.by === "art"
+      ? (add.ocr.sure
+        ? `<span class="line">Found by the picture</span><span class="read">${add.ocr.same > 1 ? "These printings share the same picture. Pick the one whose set and number match your card." : "Couldn't read the number, so check the set and number match your card."}</span>${again}`
+        : `<span class="line">Couldn't read the number</span><span class="read">These cards look closest. Pick yours, or search below.</span>${again}`)
+      : add.ocr.number
       ? `<span class="line">Read <span class="mono">${esc(add.ocr.number)}</span> ${add.ocr.live ? "with the camera" : "from your photo"}</span><span class="read">${add.cands.length ? "Check it's the right card." : "No card has that number. Search below."}</span>${add.ocr.live ? `<span><button class="btn small" type="button" id="rescanBtn">Scan again</button></span>` : ""}`
       : `<span class="line">Couldn't read the number</span><span class="read">${add.cands.length ? "These names showed up in the photo." : "Search below, or try a sharper, closer photo."}</span>${add.ocr.live ? `<span><button class="btn small" type="button" id="rescanBtn">Scan again</button></span>` : ""}`;
   } else if (add.photoBlob) statusHtml = `<span class="line">Photo added</span><span class="read">${aiOn ? "" : "Find the card below."}</span>`;
@@ -2803,8 +3081,23 @@ async function takePhoto(file) {
           }
         } catch (e) {}
       }
-      add.ocr = { number: r.number }; add.cands = r.cands; add.chosen = r.cands[0] || null;
-      if (r.number && !r.cands.length) add.searchQ = r.number;
+      add.ocr = { number: r.number }; add.cands = r.cands;
+      if (!isAsia()) {
+        /* find the card in the photo by its picture: picks the right set, or the card itself when no number was read */
+        add.status = "Matching the picture…"; if (add.step === "reading") renderAdd();
+        try {
+          if (await loadArtIdx() || !(r.number && r.cands.length)) {
+            const bmp = await createImageBitmap(add.blob), cvs = photoCards(bmp, bmp.width, bmp.height);
+            if (r.number && r.cands.length) add.cands = artSort(r.cands, artPrints(cvs[0]));
+            else {
+              const m = artMatchBest(cvs, text);
+              if (m.cands.length) { add.cands = m.cands; add.ocr = { number: r.number, by: "art", sure: m.sure, same: m.groupLen }; }
+            }
+          }
+        } catch (e) {}
+      }
+      add.chosen = add.cands[0] || null;
+      if (r.number && !add.cands.length) add.searchQ = r.number;
     } catch (e) {
       add.err = e && e.load ? "The text reader couldn't load. Check your connection, or search below."
         : "The card number couldn't be read from that photo. Search below, or try a sharper photo.";
@@ -2828,7 +3121,7 @@ async function saveAdd(c, btn) {
     priceNew([rec]);
     if (add.ocr && add.ocr.live && scanUsable()) {
       /* straight back to the camera for the next card */
-      Object.assign(Scan, { skipKey: add.ocr.key || "", added: Scan.added + 1, lastName: c.name, fresh: rec.id });
+      Object.assign(Scan, { skipKey: add.ocr.key || "", skipIdx: Cat.cards.indexOf(c), added: Scan.added + 1, lastName: c.name, fresh: rec.id });
       Scan.recent.unshift({ id: rec.id, alts: (add.cands || []).slice(0, 12) }); Scan.recent.length = Math.min(Scan.recent.length, 60); Strip.sel = ""; Scan.hold = false;
       if (add.url) URL.revokeObjectURL(add.url);
       resetAdd(); startScan();
@@ -2903,7 +3196,7 @@ async function stripAct(act) {
   if (act === "remove") {
     await Store.remove(c); photoCache.delete(c.id);
     Scan.recent = Scan.recent.filter(e => e.id !== c.id); Scan.added = Math.max(0, Scan.added - 1);
-    if (Scan.skipKey) Scan.skipKey = "";
+    Scan.skipKey = ""; Scan.skipIdx = -1;
     stripOpen("");
     if (hint) hint.textContent = `Removed ${c.name}. Put the next card in the frame${scanShotMode() ? " and tap Scan card" : ""}.`;
   }
