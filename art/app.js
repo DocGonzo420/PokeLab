@@ -325,7 +325,7 @@ function renderIdeas(app) {
   app.innerHTML = `${tabs()}
   <div class="panel">
     <h2>Collection Lab</h2>
-    <p style="margin:0 0 10px">Describe what you'd like to collect, or start from a photo. You get three ideas with their cost, ready to start as a checklist and shopping list.</p>
+    <p style="margin:0 0 10px">Describe what you'd like to collect, or start from a photo. You get ideas at a few price levels with their cost, ready to start as a checklist and shopping list.</p>
     <label class="field" for="iq"><span>Describe it</span></label>
     <textarea id="iq" placeholder="Like: cozy autumn cards with Pokémon eating, under $80" enterkeyhint="go">${esc(ST.idea || "")}</textarea>
     <div class="chips" style="margin-top:8px">${EXAMPLES.map(x => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>

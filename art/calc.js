@@ -287,7 +287,8 @@ function rankIdea(A, q, ctx) {
   return { pool, score, kind };
 }
 
-/* three collection ideas from one ranking */
+const usd = v => "$" + (v < 10 ? v.toFixed(2) : Math.round(v).toLocaleString("en-US"));
+/* collection ideas from one ranking: best match, under a budget, premium / mid / budget, one binder page */
 function ideas(A, q, ranked, live) {
   const { pool } = ranked;
   const price = c => priceOf(c, live);
@@ -302,9 +303,19 @@ function ideas(A, q, ranked, live) {
     const pick = []; let tot = 0;
     for (const c of pool.slice(0, 400)) { const v = price(c); if (v == null) continue; if (tot + v <= budget) { pick.push(c); tot += v; } if (pick.length >= Math.max(size, 30)) break; }
     add(`Under $${budget}`, `Best fits that add up to $${budget} or less`, pick);
-  } else {
-    const best = pool.slice(0, Math.max(40, size * 2)).filter(c => price(c) != null).sort((a, b) => price(a) - price(b)).slice(0, Math.min(12, size));
-    add("Cheapest of the best", `The ${best.length} cheapest of the top matches`, best);
+  }
+  // Premium, Mid and Budget: split the top matches into price thirds, then keep the best fits inside each third
+  const cand = pool.slice(0, Math.max(90, size * 3)).filter(c => price(c) != null);
+  const n = Math.min(12, size);
+  if (cand.length >= 6) {
+    const byPrice = cand.slice().sort((a, b) => price(a) - price(b));
+    const third = Math.ceil(byPrice.length / 3);
+    const band = k => { const set = new Set(byPrice.slice(k * third, (k + 1) * third)); return cand.filter(c => set.has(c)).slice(0, n); };
+    const range = cards => { const v = cards.map(price); const lo = Math.min(...v), hi = Math.max(...v); return lo === hi ? `at ${usd(lo)} each` : `from ${usd(lo)} to ${usd(hi)} each`; };
+    for (const [k, title] of [[2, "Premium"], [1, "Mid"], [0, "Budget"]]) { const b = band(k); if (b.length) add(title, `The ${b.length} best fits ${range(b)}`, b); }
+  } else if (cand.length) {
+    const best = cand.sort((a, b) => price(a) - price(b)).slice(0, n);
+    add("Budget", `The ${best.length} cheapest of the top matches`, best);
   }
   const irs = pool.filter(c => c.ir).slice(0, 9);
   if (irs.length >= 3) add("One binder page", `The ${irs.length} best-fitting illustration rares`, irs);
