@@ -97,7 +97,7 @@ function route() {
 addEventListener("hashchange", () => { closeSheet(); route(); });
 
 function tabs() {
-  const t = [["artists", "#", "Illustrators"], ["themes", "#themes", "Themes"], ["ideas", "#ideas", "Muse"], ["browse", "#browse", "All cards"]];
+  const t = [["artists", "#", "Illustrators"], ["themes", "#themes", "Themes"], ["ideas", "#ideas", "Collection Lab"], ["browse", "#browse", "All cards"]];
   const cur = { artist: "artists", theme: "themes", idea: "ideas" }[view.name] || view.name;
   return `<nav class="tabs" aria-label="Gallery">${t.map(([k, h, l]) => `<a href="${h}" ${k === cur ? 'aria-current="page"' : ""}>${l}</a>`).join("")}</nav>`;
 }
@@ -310,7 +310,7 @@ function renderBrowse(app) {
   const m = $("#bmore"); if (m) m.addEventListener("click", () => { bShown += 90; const y = scrollY; renderBrowse(app); scrollTo(0, y); });
 }
 
-/* ----- Collection Muse (was the Idea maker) ----- */
+/* ----- Collection Lab (was the Idea maker, then the Collection Lab) ----- */
 let VOCAB = null, EMB = null, MODEL = null, lastIdeas = null, photo = null;
 async function loadVectors() {
   if (EMB && VOCAB) return true;
@@ -324,8 +324,8 @@ const EXAMPLES = ["Cozy rainy day cards under $60", "Sleepy Pokémon, watercolor
 function renderIdeas(app) {
   app.innerHTML = `${tabs()}
   <div class="panel">
-    <h2>Collection Muse</h2>
-    <p style="margin:0 0 10px">Describe what you'd like to collect, or start from a photo. You get three ideas with their cost, ready to start as a checklist and shopping list.</p>
+    <h2>Collection Lab</h2>
+    <p style="margin:0 0 10px">Describe what you'd like to collect, or start from a photo. You get ideas at a few price levels with their cost, ready to start as a checklist and shopping list.</p>
     <label class="field" for="iq"><span>Describe it</span></label>
     <textarea id="iq" placeholder="Like: cozy autumn cards with Pokémon eating, under $80" enterkeyhint="go">${esc(ST.idea || "")}</textarea>
     <div class="chips" style="margin-top:8px">${EXAMPLES.map(x => `<button type="button" data-ex="${esc(x)}">${esc(x)}</button>`).join("")}</div>
@@ -424,7 +424,7 @@ function drawIdeas(I) {
       <div class="row"><button class="btn primary" type="button" data-start="${n}">Start collection</button><button class="btn" type="button" data-shop="${n}">Shopping list</button><a class="btn ghost" href="#i=${n}">See all</a></div></div>`;
   }).join("") : `<div class="empty">Nothing matched all of that. Try fewer words, or drop the budget.</div>`}
   ${I.list.length && (I.q.themes.length || I.q.words.length || photo) ? approxNote : ""}`;
-  const go = (n, then) => { const x = I.list[n]; startCollection(I.title + (I.list.length > 1 ? " · " + x.title.toLowerCase() : ""), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Muse", x.ids.map(i => A.cat.list[i]), then); };
+  const go = (n, then) => { const x = I.list[n]; startCollection(I.title + (I.list.length > 1 ? " · " + x.title.toLowerCase() : ""), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Lab", x.ids.map(i => A.cat.list[i]), then); };
   out.querySelectorAll("[data-start]").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.start), "")));
   out.querySelectorAll("[data-shop]").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.shop), "shop")));
 }
@@ -434,7 +434,7 @@ function renderIdea(app) {
   const t = A_.costOf(cards, live);
   app.innerHTML = `${tabs()}
   <div class="panel sum">
-    <div class="kind">Muse · ${esc(x.title)}</div>
+    <div class="kind">Collection Lab · ${esc(x.title)}</div>
     <h2>${esc(I.title)}</h2>
     <div class="nums"><div class="big"><span>Cost to collect</span><b>${cost(t)}</b></div><div><span>Cards</span><b>${t.n}</b></div><div><span>Unpriced</span><b>${t.unpriced}</b></div></div>
     <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="start">Start this collection</button><button class="btn" type="button" id="shop">Shopping list</button><a class="btn ghost" href="#ideas">Back to ideas</a></div>
@@ -442,7 +442,7 @@ function renderIdea(app) {
   </div>
   <div class="grid">${cards.map(tileHTML).join("")}</div>`;
   wireTiles(app);
-  const go = then => startCollection(I.title + " · " + x.title.toLowerCase(), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Muse", cards, then);
+  const go = then => startCollection(I.title + " · " + x.title.toLowerCase(), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Lab", cards, then);
   $("#start").addEventListener("click", () => go("")); $("#shop").addEventListener("click", () => go("shop"));
 }
 

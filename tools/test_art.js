@@ -72,6 +72,17 @@ t("ideas fit the budget and the filters", () => {
   const masa = new Set(A.artistByKey.get("masa").cards); for (const c of r2.pool) assert.ok(masa.has(c.i));
   const s = AC.surprise(A, () => 0.3); assert.ok(s.themes.length >= 1);
 });
+t("premium, mid and budget ideas sit in price order", () => {
+  const q = AC.parseIdea(A, "night sky", null); const r = AC.rankIdea(A, q, {});
+  const ideas = AC.ideas(A, q, r, null);
+  const get = t => ideas.find(x => x.title === t);
+  assert.ok(get("Premium") && get("Mid") && get("Budget"), "three price ideas: " + ideas.map(x => x.title).join(", "));
+  assert.ok(!ideas.some(x => /Cheapest/.test(x.title)));
+  const prices = x => x.ids.map(i => AC.priceOf(A.cat.list[i], null)).filter(v => v != null);
+  assert.ok(Math.min(...prices(get("Premium"))) >= Math.max(...prices(get("Mid"))) - 1e-9);
+  assert.ok(Math.min(...prices(get("Mid"))) >= Math.max(...prices(get("Budget"))) - 1e-9);
+  assert.ok(get("Premium").cost > get("Mid").cost && get("Mid").cost > get("Budget").cost);
+});
 t("photo colours: blue photo prefers blue cards", () => {
   const px = []; for (let k = 0; k < 400; k++) px.push(32, 64, 192, 255);
   const p = AC.palette(px); assert.ok(p.length >= 1 && p[0].b > 150);
