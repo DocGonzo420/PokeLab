@@ -23,6 +23,15 @@ const TIERS = [
   ["Grail", "For comparison", ["Akira Komayama", "Shinji Kanda", "Tomokazu Komiya"]],
 ];
 const TIER_OF = new Map(); for (const [t, , names] of TIERS) for (const n of names) TIER_OF.set(norm(n), t);
+/* what the buttons and badges say: the price, not the sheet's tier name */
+const TIER_LABEL = { Starter: "Under $25", Weekend: "$25 to $100", Bigger: "$100 to $300", "IR-only": "Rares only", Grail: "Grails" };
+const TIER_NOTE = {
+  Starter: "Illustrators whose whole set of cards costs under $25.",
+  Weekend: "Illustrators whose whole set costs about $25 to $100.",
+  Bigger: "Illustrators whose whole set costs about $100 to $300.",
+  "IR-only": "Illustrators worth collecting for their illustration rares alone.",
+  Grail: "Pricey illustrators, there to compare against.",
+};
 
 /* ---------- colours (the same sums as tools/build_art.py, for photos) ---------- */
 function hsv(r, g, b) {
@@ -379,7 +388,7 @@ function toCollection(A, name, about, ids, uid) {
   return { id: uid, kind: "list", key: "", ids: ids.map(i => A.cat.list[i].id), about, name, created: Date.now(), series: "", rarity: "", secrets: true, useLab: true, checked: {}, hidden: {}, finish: {} };
 }
 
-const api = { IR, FULL, KINDS, kindOk, TYPE_NAMES, GROUPS, TIERS, TIER_OF, FAMS, families, palette, parsePal, palDistance, toLab, hex, attach, setPrices, priceOf, costOf,
+const api = { IR, FULL, KINDS, kindOk, TYPE_NAMES, GROUPS, TIERS, TIER_OF, TIER_LABEL, TIER_NOTE, FAMS, families, palette, parsePal, palDistance, toLab, hex, attach, setPrices, priceOf, costOf,
   artistStats, artistList, sortArtists, filterCards, sortCards, themeTop, themeFit, parseIdea, rankIdea, ideas, titleFor, surprise, THEME_WORDS,
   vocabFrom, embFrom, sims, addVec, f16, project, toCollection, byNewest };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.ArtCalc = api;

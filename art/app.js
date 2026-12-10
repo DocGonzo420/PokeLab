@@ -121,7 +121,7 @@ let artistCache = null, aShown = 40, aQ = "";
 function artists() { if (!artistCache) artistCache = A_.artistList(A, live); return artistCache; }
 function renderArtists(app) {
   if (ST.aTier === "list") ST.aTier = ""; // the old "My TikTok list" filter
-  const tiers = [["", "Everyone"], ...A_.TIERS.map(t => [t[0], t[0]])];
+  const tiers = [["", "Everyone"], ...A_.TIERS.map(t => [t[0], A_.TIER_LABEL[t[0]] || t[0]])];
   let list = artists();
   const q = norm(aQ);
   if (q) list = list.filter(s => s.key.includes(q) || q.split(" ").every(w => s.key.includes(w)));
@@ -135,7 +135,7 @@ function renderArtists(app) {
     <p style="margin:0 0 10px">Every illustrator with their cards and what a full set of their illustration rares costs. Tap one to see all their art.</p>
     <input type="search" id="aq" placeholder="Search illustrators, like Masa or Narano" value="${esc(aQ)}" autocomplete="off" enterkeyhint="search" aria-label="Search illustrators">
     <div class="seg" role="group" aria-label="Which illustrators" id="aTier" style="margin-top:10px">${tiers.map(([k, l]) => `<button type="button" data-t="${k}" aria-pressed="${ST.aTier === k}">${l}</button>`).join("")}</div>
-    ${tierInfo ? `<p class="note">${esc(tierInfo[0])} on your list: ${esc(tierInfo[1].toLowerCase())}.</p>` : ""}
+    ${tierInfo ? `<p class="note">${esc(A_.TIER_NOTE[tierInfo[0]] || tierInfo[1])} Grouped from your illustrator sheet, so today's prices can differ.</p>` : ""}
     <div class="grid3" style="margin-top:10px">
       <div class="field"><label for="aSort">Sort</label><select id="aSort"><option value="ir">Cheapest illustration rare set</option><option value="most">Most illustration rares</option><option value="all">Cheapest set of every card</option><option value="new">Newest cards</option><option value="name">A to Z</option></select></div>
     </div>
@@ -153,7 +153,7 @@ function renderArtists(app) {
 function artistRow(s) {
   return `<a class="art" href="#a=${encodeURIComponent(s.key)}">
     <span class="strip">${thumbs(s.thumbs, 4)}</span>
-    <span class="hd"><b>${esc(s.name)}</b>${s.tier ? `<span class="badge">${esc(s.tier)}</span>` : ""}<span class="m">${plural(s.n, "card")}${s.newest ? " · newest " + esc(String(s.newest).slice(0, 4)) : ""}</span></span>
+    <span class="hd"><b>${esc(s.name)}</b>${s.tier ? `<span class="badge">${esc(A_.TIER_LABEL[s.tier] || s.tier)}</span>` : ""}<span class="m">${plural(s.n, "card")}${s.newest ? " · newest " + esc(String(s.newest).slice(0, 4)) : ""}</span></span>
     <span class="cost">${s.nIR ? `<span><b>${cost(s.ir)}</b><br>${plural(s.nIR, "illustration rare")}${s.ir.unpriced ? `, ${s.ir.unpriced} unpriced` : ""}</span>` : ""}<span><b>${cost(s.all)}</b><br>all ${plural(s.n, "card")}${s.all.unpriced ? `, ${s.all.unpriced} unpriced` : ""}</span></span>
   </a>`;
 }
@@ -165,7 +165,7 @@ function renderArtist(app) {
   const t = A_.costOf(cards, live);
   app.innerHTML = `${tabs()}
   <div class="panel sum">
-    <div class="kind">Illustrator${s.tier ? " · " + esc(s.tier) + " on your list" : ""}</div>
+    <div class="kind">Illustrator${s.tier ? " · " + esc(A_.TIER_LABEL[s.tier] || s.tier) : ""}</div>
     <h2>${esc(a.name)}</h2>
     <div class="nums">
       <div class="big"><span>Cost to collect</span><b>${cost(t)}</b></div>
