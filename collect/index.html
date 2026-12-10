@@ -83,6 +83,10 @@ input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible,la
 .card .v small{display:block;font:500 12px var(--f-b);color:var(--muted)}
 .card.have .v{color:var(--muted)}
 .chip{display:inline-block;padding:1px 8px;border-radius:99px;font-size:12px;font-weight:600;background:color-mix(in srgb,var(--good) 18%,transparent);color:var(--good)}
+.card .t.shop{cursor:default}
+.lk{display:inline-flex;align-items:center;min-height:34px;padding:4px 10px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);font-size:13px;font-weight:600;text-decoration:none;color:var(--ink);cursor:pointer}
+.lk.got{background:color-mix(in srgb,var(--good) 16%,var(--surface));color:var(--good);border-color:color-mix(in srgb,var(--good) 35%,var(--line))}
+@media print{.top,.btn,.lk,.sum{position:static!important}.top a.back,.btn,.lk{display:none!important}body{background:#fff;color:#000}.panel,.card{break-inside:avoid;border-color:#bbb}}
 .empty{padding:18px;text-align:center;color:var(--muted);border:1px dashed var(--line);border-radius:10px}
 .check{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
 .check input{width:22px;height:22px;accent-color:var(--accent);flex:none}

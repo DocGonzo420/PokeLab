@@ -277,7 +277,7 @@ tr.mine td{background:var(--sunk);font-weight:600}
 .key-outer{color:var(--accent);font-weight:600}.key-inner{color:var(--focus);font-weight:600}
 
 /* Tabs */
-.top .tabs{display:flex;justify-content:flex-start;align-items:stretch;flex-wrap:nowrap;gap:4px;padding-block:2px 0}
+.top .tabs{display:flex;justify-content:flex-start;align-items:stretch;flex-wrap:nowrap;gap:4px;padding-block:2px 0;overflow-x:auto;scrollbar-width:none}
 .tab{flex:0 0 auto;height:40px;padding:0 14px;border:0;border-bottom:3px solid transparent;background:none;cursor:pointer;font:700 15px/1 var(--f-display);font-stretch:90%;letter-spacing:.02em;color:var(--muted)}
 .tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
 .tablink{display:inline-flex;align-items:center;height:40px;padding:0 14px;margin-left:auto;border-bottom:3px solid transparent;font:700 15px/1 var(--f-display);font-stretch:90%;letter-spacing:.02em;color:var(--muted);text-decoration:none;white-space:nowrap}
@@ -406,6 +406,7 @@ body[data-tab="gallery"] .wrap{max-width:1200px}
     <button class="tab" type="button" role="tab" id="tab-gallery" data-tab="gallery" aria-selected="false">Gallery</button>
     <button class="tab" type="button" role="tab" id="tab-decks" data-tab="decks" aria-selected="false">Decks</button>
     <a class="tablink" href="collect/">Collections</a>
+    <a class="tablink" href="art/" style="margin-left:0">Art Gallery</a>
   </nav>
   <div class="holo-rule"></div>
 </header>

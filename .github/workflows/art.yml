@@ -1,0 +1,80 @@
+name: Art Gallery data
+
+# On a pull-request branch: reads every card picture (colours and CLIP themes), builds the price snapshot,
+# and commits art.json, art-emb.bin, art-vocab.json, art-model.json, art-prices.json and
+# tools/art-report.md back to that branch, so they are reviewed and merged with the rest. Never commits to main.
+# Every Monday (and when run by hand from main): rebuilds only the price snapshot and puts it on the
+# art-prices branch, which the Art Gallery reads for fresher prices. Main itself is never changed.
+on:
+  push:
+    branches-ignore: [main, art-prices]
+    paths: ["tools/build_art.py", ".github/workflows/art.yml", "cards.json", "collect.json"]
+  schedule:
+    - cron: "15 10 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: art-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Read the card pictures
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CLIP (CPU)
+        run: |
+          pip install torch==2.5.1 --index-url https://download.pytorch.org/whl/cpu
+          pip install transformers==4.46.3 numpy==2.1.3 pillow==11.2.1
+      - name: Reuse pictures already read
+        uses: actions/cache@v4
+        with:
+          path: |
+            .art-cache
+            ~/.cache/huggingface
+          key: art-v1-${{ hashFiles('cards.json', 'tools/build_art.py') }}
+          restore-keys: art-v1-
+      - name: Build
+        run: python3 tools/build_art.py --cards cards.json --extra collect.json --cache .art-cache --out . --report tools/art-report.md
+      - name: Commit the result to this branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add art.json art-emb.bin art-vocab.json art-model.json art-prices.json tools/art-report.md
+          if git diff --cached --quiet; then echo "nothing changed"; exit 0; fi
+          git commit -m "Rebuild Art Gallery data"
+          git pull --rebase origin "${GITHUB_REF_NAME}" || true
+          git push origin HEAD:${GITHUB_REF_NAME}
+
+  prices:
+    name: Refresh the price snapshot
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install numpy==2.1.3 pillow==11.2.1
+      - name: Build prices
+        run: python3 tools/build_art.py --cards cards.json --extra collect.json --prices-only --out /tmp/prices
+      - name: Put them on the art-prices branch
+        run: |
+          cd /tmp/prices
+          git init -q -b art-prices
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          echo "Weekly price snapshot for Poke Lab's Art Gallery, rebuilt by .github/workflows/art.yml. Nothing else lives here." > README.md
+          git add art-prices.json README.md
+          git commit -q -m "Price snapshot $(date -u +%Y-%m-%d)"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" art-prices
