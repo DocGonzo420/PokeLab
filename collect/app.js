@@ -202,7 +202,7 @@ function cover(c, list) {
 }
 function homeRow({ c, list, t }) {
   const img = cover(c, list), bind = K.isBinder(c);
-  const pages = bind ? K.binderPages(list, c.pocket).pages.length : 0;
+  const pages = bind ? K.binderLayout(c).pages : 0;
   return `<a class="coll" href="#${bind ? "b" : "c"}=${esc(c.id)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="ph"></span>`}
       <span><b>${c.star ? `<span class="starmark" aria-label="Bookmarked">★</span> ` : ""}${esc(c.name)}</b><span class="m">${kindOf(c)} · ${t.have} of ${t.total}${bind ? " · " + plural(pages, "page") : " · " + t.pct + "%"}</span><span class="bar"><i style="width:${t.pct}%"></i></span></span>
       <span class="v">${t.need ? money(t.cost) : "Done"}<small>${t.need ? "to finish" + (t.missingUnpriced ? ", " + t.missingUnpriced + " unpriced" : "") : "all " + t.total + " cards"}</small></span></a>`;
@@ -470,10 +470,11 @@ function renderShop(app) {
 }
 /* ---------- binders ---------- */
 function takeOut(b, id) {
-  const i = (b.ids || []).indexOf(id); if (i < 0) return;
-  b.ids.splice(i, 1); save(); closeSheet(); render();
+  const before = (b.ids || []).slice();
+  if (K.emptySlot(b, id) < 0) return;
+  save(); closeSheet(); const y = scrollY; render(); scrollTo(0, y);
   const card = CAT.byId.get(id);
-  undoToast(`Took ${card ? card.name : "the card"} out of ${b.name}`, () => { b.ids.splice(i, 0, id); save(); render(); });
+  undoToast(`Took ${card ? card.name : "the card"} out of ${b.name}`, () => { b.ids = before; save(); render(); });
 }
 /* add cards to a binder you pick, or to a new one; from: the collection they came from */
 function binderSheet(ids, from, single) {
@@ -481,7 +482,7 @@ function binderSheet(ids, from, single) {
   const card = single ? CAT.byId.get(ids[0]) : null;
   const def = from ? (K.isBinder(from) ? from.name + " (copy)" : from.name + " binder") : "My binder";
   sheet(`<h2>Add to a binder</h2>
-    <p class="small" style="margin:0 0 10px">${single ? `Puts ${esc(card ? card.name : "this card")} in the next empty pocket.` : `Adds the ${plural(ids.length, "card")} shown now, in this order. Cards already in the binder aren't added twice.`}</p>
+    <p class="small" style="margin:0 0 10px">${single ? `Puts ${esc(card ? card.name : "this card")} after the last card in the binder.` : `Adds the ${plural(ids.length, "card")} shown now, in this order. Cards already in the binder aren't added twice.`}</p>
     ${binders.length ? `<ul class="results" style="margin:0 0 12px">${binders.map(b => `<li><button type="button" data-bin="${esc(b.id)}"><b>${esc(b.name)}</b><span>${plural((b.ids || []).length, "card")}</span></button></li>`).join("")}</ul>` : ""}
     <div class="field"><label for="bName">${binders.length ? "Or make a new binder" : "Name your new binder"}</label><input type="text" id="bName" value="${esc(def)}" maxlength="80"></div>
     <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="bNew">Make new binder</button><button class="btn ghost" type="button" data-close>Cancel</button></div>`);
@@ -503,15 +504,22 @@ function binderSheet(ids, from, single) {
     else location.hash = "b=" + b.id;
   });
 }
+const gridName = (c, r) => `${c}×${r}`;
 function renderBinder(app) {
   const b = coll(view.id); if (!K.isBinder(b)) { location.hash = ""; return; }
   const list = collRows(b), t = K.totals(list);
-  const { pocket, pages } = K.binderPages(list, b.pocket);
-  const pos = new Map(list.map((r, i) => [r.c.id, i]));
-  const pocketHTML = r => {
+  const byId = new Map(list.map(r => [r.c.id, r]));
+  const L = K.binderLayout(b), gaps = K.gapCount(b);
+  const lastUsed = L.slots.reduce((m, id, i) => id && byId.has(id) ? i : m, -1);
+  const lastPageEmpty = L.pages > 1 && lastUsed < (L.pages - 1) * L.per;
+  const pocketHTML = (id, i) => {
+    const r = id && byId.get(id);
+    if (!r) return `<span class="pocket empty" data-slot="${i}" aria-label="Empty pocket ${i % L.per + 1}"></span>`;
     const v = r.value != null ? r.value : r.labValue;
-    return `<button type="button" class="pocket${r.have ? " have" : " miss"}" data-slot="${pos.get(r.c.id)}" aria-label="${esc(r.c.name)}, ${esc(r.c.setName)} ${esc(r.c.number)}${r.have ? ", have it" : ", still needed, " + money(v)}"><img src="${esc(catImage(r.c, false))}" alt="" loading="lazy">${r.have ? `<span class="ok" aria-hidden="true">✓</span>` : `<span class="pp">${money(v)}</span>`}</button>`;
+    return `<button type="button" class="pocket${r.have ? " have" : " miss"}" data-slot="${i}" aria-label="${esc(r.c.name)}, ${esc(r.c.setName)} ${esc(r.c.number)}${r.have ? ", have it" : ", still needed, " + money(v)}"><img src="${esc(catImage(r.c, false))}" alt="" loading="lazy" draggable="false">${r.have ? `<span class="ok" aria-hidden="true">✓</span>` : `<span class="pp">${money(v)}</span>`}</button>`;
   };
+  const opts = (cur) => [1, 2, 3, 4, 5, 6].map(n => `<option ${n === cur ? "selected" : ""}>${n}</option>`).join("");
+  const preset = K.GRID_PRESETS.some(([c, r]) => c === L.cols && r === L.rows);
   app.innerHTML = `
   <div class="panel sum">
     <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="kind">Binder</div>${starBtn(b)}</div>
@@ -520,46 +528,116 @@ function renderBinder(app) {
     <div class="nums">
       <div class="big"><span>${t.need ? "Cost to fill" : "Full"}</span><b>${t.need ? (t.missingUnpriced >= t.need ? "—" : money(t.cost)) : "✓"}</b></div>
       <div><span>Have</span><b>${t.have}/${t.total}</b></div>
-      <div><span>Pages</span><b>${list.length ? pages.length : 0}</b></div>
+      <div><span>Pages</span><b>${L.pages}</b></div>
     </div>
     <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
     <div class="row" style="margin-top:10px"><a class="btn" href="#c=${esc(b.id)}">Checklist</a>${t.need ? `<a class="btn primary" href="#s=${esc(b.id)}">Shopping list · ${t.need}</a>` : ""}<button class="btn" type="button" id="more">More</button></div>
   </div>
-  <div class="row" style="justify-content:space-between">
-    <div class="seg" role="group" aria-label="Cards per page">${[4, 9, 12].map(n => `<button type="button" data-pocket="${n}" aria-pressed="${pocket === n}">${n} a page</button>`).join("")}</div>
-    <span class="small muted" id="pnote">${esc(refreshNote)}</span>
+  <div class="panel">
+    <div class="field"><span>Pockets on each page, across by down</span>
+      <div class="seg" role="group" aria-label="Page size">${K.GRID_PRESETS.map(([c, r]) => `<button type="button" data-grid="${c}x${r}" aria-pressed="${c === L.cols && r === L.rows}">${gridName(c, r)}</button>`).join("")}<button type="button" id="gOther" aria-pressed="${!preset}">Other</button></div>
+    </div>
+    <div class="row" id="gCustom" style="margin-top:8px" ${preset ? "hidden" : ""}>
+      <label class="small muted" for="gCols">Across</label><select id="gCols" style="width:76px">${opts(L.cols)}</select>
+      <label class="small muted" for="gRows">Down</label><select id="gRows" style="width:76px">${opts(L.rows)}</select>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="btn small" type="button" id="addPage">Add a blank page</button>${lastPageEmpty ? `<button class="btn small" type="button" id="dropPage">Remove the empty last page</button>` : ""}${gaps ? `<button class="btn small" type="button" id="closeGaps">Close ${plural(gaps, "empty pocket")}</button>` : ""}</div>
+    <p class="note">Press and hold a card, then drag it to another pocket. Dropping it on a card swaps the two, and dropping it on an empty pocket moves it there. Tap a card to tick it, move it or take it out.</p>
+    ${refreshNote ? `<p class="note" id="pnote">${esc(refreshNote)}</p>` : ""}
   </div>
-  ${list.length ? `<p class="small muted" style="margin:0 2px">Cards you have are in full colour; faded ones show what each still costs. Tap a card to tick it, move it or take it out.</p>
-  <div class="bpages">${pages.map((pg, k) => `<section class="bpage" aria-label="Page ${k + 1}"><h3>Page ${k + 1}</h3><div class="pockets p${pocket}">${pg.map(pocketHTML).join("")}${Array.from({ length: pocket - pg.length }, () => `<span class="pocket empty" aria-hidden="true"></span>`).join("")}</div></section>`).join("")}</div>`
+  ${list.length ? `<div class="bpages" id="bpages">${Array.from({ length: L.pages }, (_, k) => `<section class="bpage" aria-label="Page ${k + 1}"><h3>Page ${k + 1}</h3><div class="pockets" style="grid-template-columns:repeat(${L.cols},minmax(0,1fr))">${L.slots.slice(k * L.per, (k + 1) * L.per).map((id, j) => pocketHTML(id, k * L.per + j)).join("")}</div></section>`).join("")}</div>`
   : `<div class="panel empty">This binder is empty. Open any collection and press Add to a binder.</div>`}`;
+  const redraw = () => { const y = scrollY; renderBinder(app); scrollTo(0, y); };
   $("#more").addEventListener("click", () => moreSheet(b));
   wireStar(b, () => renderBinder(app));
-  app.querySelectorAll("[data-pocket]").forEach(x => x.addEventListener("click", () => { b.pocket = Number(x.dataset.pocket); save(); renderBinder(app); }));
-  app.querySelectorAll("[data-slot]").forEach(x => x.addEventListener("click", () => pocketSheet(b, Number(x.dataset.slot))));
+  app.querySelectorAll("[data-grid]").forEach(x => x.addEventListener("click", () => { const [c, r] = x.dataset.grid.split("x").map(Number); b.cols = c; b.rows = r; delete b.pocket; save(); redraw(); }));
+  $("#gOther").addEventListener("click", () => { $("#gCustom").hidden = false; $("#gOther").setAttribute("aria-pressed", "true"); $("#gCols").focus(); });
+  const custom = () => { b.cols = Number($("#gCols").value); b.rows = Number($("#gRows").value); delete b.pocket; save(); redraw(); };
+  $("#gCols").addEventListener("change", custom); $("#gRows").addEventListener("change", custom);
+  $("#addPage").addEventListener("click", () => { b.minPages = L.pages + 1; save(); redraw(); toast(`Added page ${L.pages + 1}`); });
+  const dp = $("#dropPage"); if (dp) dp.addEventListener("click", () => { b.minPages = Math.max(1, Math.ceil((lastUsed + 1) / L.per)); save(); redraw(); });
+  const cg = $("#closeGaps"); if (cg) cg.addEventListener("click", () => { const before = b.ids.slice(); K.closeGaps(b); save(); redraw(); undoToast(`Closed ${plural(gaps, "empty pocket")}`, () => { b.ids = before; save(); redraw(); }); });
+  const root = $("#bpages"); if (!root) return;
+  root.addEventListener("click", e => { if (Date.now() - dragEnded < 350) return; const x = e.target.closest("button.pocket[data-slot]"); if (x) pocketSheet(b, Number(x.dataset.slot)); });
+  root.addEventListener("contextmenu", e => { if (e.target.closest(".pocket")) e.preventDefault(); });
+  wireDrag(root, (from, to) => { if (K.swapSlots(b, from, to)) { save(); redraw(); } });
+}
+/* drag a pocket onto another: hold about a quarter second on a touch screen (so a swipe still scrolls), or just drag with a mouse */
+let dragEnded = 0, d = null, dragWired = false;
+function wireDrag(root, drop) {
+  const at = (x, y) => { const el = document.elementFromPoint(x, y); return el && el.closest ? el.closest(".pocket[data-slot]") : null; };
+  const begin = () => {
+    if (!d || d.on) return;
+    d.on = true;
+    const r = d.el.getBoundingClientRect();
+    const g = d.ghost = document.createElement("div"); g.className = "ghost";
+    g.style.width = r.width + "px"; g.style.height = r.height + "px";
+    const im = d.el.querySelector("img"); if (im) g.appendChild(im.cloneNode());
+    document.body.appendChild(g); d.el.classList.add("lifted"); document.body.classList.add("dragging");
+    d.ox = r.width / 2; d.oy = r.height / 2; place(d.x, d.y);
+    if (navigator.vibrate) try { navigator.vibrate(15); } catch (e) {}
+    const tick = () => { if (!d || !d.on) return; const edge = 70, h = innerHeight; if (d.y < edge) scrollBy(0, -Math.ceil((edge - d.y) / 4)); else if (d.y > h - edge) scrollBy(0, Math.ceil((d.y - (h - edge)) / 4)); hover(); d.raf = requestAnimationFrame(tick); };
+    d.raf = requestAnimationFrame(tick);
+  };
+  const place = (x, y) => { if (d && d.ghost) d.ghost.style.transform = `translate(${x - d.ox}px, ${y - d.oy}px) scale(1.06)`; };
+  const hover = () => { const t = at(d.x, d.y); if (t !== d.over) { if (d.over) d.over.classList.remove("over"); d.over = t && t !== d.el ? t : null; if (d.over) d.over.classList.add("over"); } };
+  const end = commit => {
+    if (!d) return; const s = d; d = null;
+    clearTimeout(s.timer); cancelAnimationFrame(s.raf);
+    if (s.ghost) s.ghost.remove(); s.el.classList.remove("lifted"); if (s.over) s.over.classList.remove("over"); document.body.classList.remove("dragging");
+    if (s.on) { dragEnded = Date.now(); if (commit && s.over) s.drop(Number(s.el.dataset.slot), Number(s.over.dataset.slot)); }
+  };
+  root.addEventListener("pointerdown", e => {
+    const el = e.target.closest("button.pocket[data-slot]"); if (!el || (e.pointerType === "mouse" && e.button !== 0)) return;
+    end(false);
+    d = { el, drop, id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, mouse: e.pointerType === "mouse", on: false };
+    if (!d.mouse) d.timer = setTimeout(begin, 260);
+  });
+  // once a card is lifted, a finger moving must drag it, not scroll the page
+  root.addEventListener("touchmove", e => { if (d && d.on && e.cancelable) e.preventDefault(); }, { passive: false });
+  if (dragWired) return; dragWired = true; // the page-wide listeners go on once; the binder view redraws often
+  addEventListener("pointermove", e => {
+    if (!d || e.pointerId !== d.id) return;
+    d.x = e.clientX; d.y = e.clientY;
+    const far = Math.hypot(d.x - d.x0, d.y - d.y0);
+    if (!d.on) { if (d.mouse && far > 6) begin(); else if (!d.mouse && far > 10) end(false); return; } // a touch that moves first is a scroll
+    place(d.x, d.y); hover();
+  });
+  addEventListener("pointerup", e => { if (d && e.pointerId === d.id) end(true); });
+  addEventListener("pointercancel", e => { if (d && e.pointerId === d.id) end(false); });
+  addEventListener("keydown", e => { if (e.key === "Escape") end(false); });
+  addEventListener("hashchange", () => end(false));
 }
 function pocketSheet(b, i) {
-  const list = collRows(b), r = list[i]; if (!r) return;
-  const c = r.c, n = list.length, pocket = K.binderPages(list, b.pocket).pocket;
+  const id = (b.ids || [])[i]; const r = id && collRows(b).find(x => x.c.id === id); if (!r) return;
+  const c = r.c, L = K.binderLayout(b), n = L.slots.length;
   const v = r.value != null ? r.value : r.labValue;
   const redraw = j => { const y = scrollY; renderBinder($("#app")); scrollTo(0, y); pocketSheet(b, j); };
   sheet(`<div class="detail"><img src="${esc(catImage(c, true))}" alt="${esc(c.name)}">
     <div><h2>${esc(c.name)}</h2>
       <div class="small muted">${esc(c.setName)} · ${esc(c.number)}${c.printedTotal ? "/" + c.printedTotal : ""}${c.rarity ? "<br>" + esc(c.rarity) : ""}</div>
       <div style="font:800 28px/1.1 var(--f-d);margin-top:8px">${money(v)}</div>
-      <div class="small muted">Page ${Math.floor(i / pocket) + 1}, pocket ${i % pocket + 1}</div>
+      <div class="small muted">Page ${Math.floor(i / L.per) + 1}, pocket ${i % L.per + 1}</div>
     </div></div>
     <label class="check" style="margin-top:8px"><input type="checkbox" id="pHave" ${r.have ? "checked" : ""}> I have this card</label>
-    <div class="row" style="margin-top:6px"><button class="btn small" type="button" id="pPrev" ${i === 0 ? "disabled" : ""}>Move earlier</button><button class="btn small" type="button" id="pNext" ${i === n - 1 ? "disabled" : ""}>Move later</button></div>
-    <div class="row" style="margin-top:8px;flex-wrap:nowrap"><label for="pTo" class="small muted" style="white-space:nowrap">Move to spot</label><input type="number" id="pTo" min="1" max="${n}" value="${i + 1}" inputmode="numeric" style="width:90px;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sunk)"><span class="small muted">of ${n}</span><button class="btn small" type="button" id="pGo">Move</button></div>
+    <div class="row" style="margin-top:6px"><button class="btn small" type="button" id="pPrev" ${i === 0 ? "disabled" : ""}>Move back a pocket</button><button class="btn small" type="button" id="pNext" ${i >= n - 1 ? "disabled" : ""}>Move on a pocket</button></div>
+    <div class="row" style="margin-top:8px;flex-wrap:nowrap"><label for="pPage" class="small muted" style="white-space:nowrap">Page</label><input type="number" id="pPage" min="1" max="${L.pages}" value="${Math.floor(i / L.per) + 1}" inputmode="numeric" class="num"><label for="pSlot" class="small muted" style="white-space:nowrap">pocket</label><input type="number" id="pSlot" min="1" max="${L.per}" value="${i % L.per + 1}" inputmode="numeric" class="num"><button class="btn small" type="button" id="pGo">Move</button></div>
+    <p class="note">Moving onto a card swaps the two.</p>
     <div class="row" style="margin-top:12px">
       <button class="btn small" type="button" id="pInfo">Prices and links</button>
       <button class="btn small" type="button" id="pOut">Take out of this binder</button>
       <button class="btn small" type="button" data-close>Close</button>
     </div>`);
   $("#pHave").addEventListener("change", e => { setTick(b, c.id, e.target.checked); const y = scrollY; renderBinder($("#app")); scrollTo(0, y); });
-  $("#pPrev").addEventListener("click", () => { if (K.moveInBinder(b, i, i - 1)) { save(); redraw(i - 1); } });
-  $("#pNext").addEventListener("click", () => { if (K.moveInBinder(b, i, i + 1)) { save(); redraw(i + 1); } });
-  $("#pGo").addEventListener("click", () => { const j = Math.round(Number($("#pTo").value)) - 1; if (isFinite(j) && K.moveInBinder(b, i, j)) { save(); redraw(Math.max(0, Math.min(n - 1, j))); } });
+  $("#pPrev").addEventListener("click", () => { if (K.swapSlots(b, i, i - 1)) { save(); redraw(i - 1); } });
+  $("#pNext").addEventListener("click", () => { if (K.swapSlots(b, i, i + 1)) { save(); redraw(i + 1); } });
+  $("#pGo").addEventListener("click", () => {
+    const pg = Math.round(Number($("#pPage").value)), sl = Math.round(Number($("#pSlot").value));
+    if (!(pg >= 1 && sl >= 1 && sl <= L.per)) { toast(`Pick a page, and a pocket from 1 to ${L.per}`); return; }
+    const j = (pg - 1) * L.per + sl - 1;
+    if (pg > L.pages) b.minPages = pg;
+    if (K.swapSlots(b, i, j)) { save(); redraw(j); }
+  });
   $("#pInfo").addEventListener("click", () => cardSheet(b, c.id));
   $("#pOut").addEventListener("click", () => takeOut(b, c.id));
 }
