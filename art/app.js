@@ -320,7 +320,7 @@ async function loadVectors() {
     return EMB.n === A.cat.list.length;
   } catch (e) { VOCAB = null; EMB = null; return false; }
 }
-const EXAMPLES = ["Cozy rainy day cards under $60", "Blue water art by my TikTok list", "Sleepy Pokémon, watercolor style", "Night sky illustration rares", "Eeveelutions in flowers", "Spooky ghost types for Halloween", "Masa cards", "Pastel cards, one binder page"];
+const EXAMPLES = ["Cozy rainy day cards under $60", "Sleepy Pokémon, watercolor style", "Night sky illustration rares", "Eeveelutions in flowers", "Spooky ghost types", "Masa cards", "Pastel cards, one binder page"];
 function renderIdeas(app) {
   app.innerHTML = `${tabs()}
   <div class="panel">

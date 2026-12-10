@@ -12,6 +12,8 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayOf = at => { if (!at) return ""; const m = typeof at === "string" && at.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/); const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(at); return isNaN(d) ? "" : MONTHS[d.getMonth()] + " " + d.getDate(); };
 const KIND = { pokemon: "Pokémon", set: "Set", artist: "Illustrator", list: "Picked cards" };
+const kindOf = c => K.isBinder(c) ? "Binder" : KIND[c.kind];
+const plural = (n, a, b) => n + " " + (n === 1 ? a : (b || a + "s"));
 
 /* ---------- saved state ---------- */
 const KEY = "pokelab-collect-v1", PKEY = "pokelab-collect-prices-v1";
@@ -164,6 +166,7 @@ function route() {
   if (!coll(h.slice(2))) reloadState();
   if (h.startsWith("c=") && coll(h.slice(2))) view = { name: "coll", id: h.slice(2) };
   else if (h.startsWith("s=") && coll(h.slice(2))) view = { name: "shop", id: h.slice(2) };
+  else if (h.startsWith("b=") && K.isBinder(coll(h.slice(2)))) view = { name: "binder", id: h.slice(2) };
   else if (h === "new") view = { name: "new" };
   else view = { name: "home" };
   render();
@@ -179,16 +182,36 @@ function render() {
   if (view.name === "new") return renderNew(app);
   if (view.name === "coll") return renderColl(app);
   if (view.name === "shop") return renderShop(app);
+  if (view.name === "binder") return renderBinder(app);
   renderHome(app);
 }
 
-function collRows(c) { return K.rows(CAT, c, { prices: P, owned: OWNED, fx: S.fx.rate }); }
+function collRows(c) { return K.rows(CAT, c, { prices: P, owned: OWNED, fx: S.fx.rate, also: K.isBinder(c) ? K.tickedElsewhere(S.colls, c) : null }); }
+/* would this card count as had without a tick of its own here? (Poke Lab, or a tick in another collection for a binder) */
+function baseHave(c, id) { return K.has({ ...c, checked: {} }, OWNED, { id }, K.isBinder(c) ? K.tickedElsewhere(S.colls, c) : null); }
+function setTick(c, id, on) {
+  c.checked = c.checked || {};
+  if (baseHave(c, id) === on) delete c.checked[id]; else c.checked[id] = on ? 1 : 0; // a tick that matches needs no override
+  save();
+}
+const starBtn = c => `<button type="button" class="star" id="star" aria-pressed="${!!c.star}">${c.star ? "★ Bookmarked" : "☆ Bookmark"}</button>`;
+function wireStar(c, redraw) { const b = $("#star"); if (b) b.addEventListener("click", () => { c.star = !c.star; save(); redraw(); toast(c.star ? "Bookmarked. It's at the top of Collections." : "Bookmark removed"); }); }
 function cover(c, list) {
   const pick = list.filter(r => r.value != null).sort((a, b) => b.value - a.value)[0] || list[0];
   return pick ? catImage(pick.c, false) : "";
 }
+function homeRow({ c, list, t }) {
+  const img = cover(c, list), bind = K.isBinder(c);
+  const pages = bind ? K.binderPages(list, c.pocket).pages.length : 0;
+  return `<a class="coll" href="#${bind ? "b" : "c"}=${esc(c.id)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="ph"></span>`}
+      <span><b>${c.star ? `<span class="starmark" aria-label="Bookmarked">★</span> ` : ""}${esc(c.name)}</b><span class="m">${kindOf(c)} · ${t.have} of ${t.total}${bind ? " · " + plural(pages, "page") : " · " + t.pct + "%"}</span><span class="bar"><i style="width:${t.pct}%"></i></span></span>
+      <span class="v">${t.need ? money(t.cost) : "Done"}<small>${t.need ? "to finish" + (t.missingUnpriced ? ", " + t.missingUnpriced + " unpriced" : "") : "all " + t.total + " cards"}</small></span></a>`;
+}
 function renderHome(app) {
   const items = S.colls.map(c => { const list = collRows(c); return { c, list, t: K.totals(list) }; });
+  const starred = items.filter(x => x.c.star), binders = items.filter(x => !x.c.star && K.isBinder(x.c)), rest = items.filter(x => !x.c.star && !K.isBinder(x.c));
+  const section = (title, list, note) => list.length ? `<section class="list" style="gap:8px">${title ? `<h3 class="sec">${title}</h3>` : ""}${note ? `<p class="small muted" style="margin:-4px 2px 2px">${note}</p>` : ""}${list.map(homeRow).join("")}</section>` : "";
+  const headed = starred.length || binders.length;
   app.innerHTML = `
   <div class="panel">
     <h2>Build a collection</h2>
@@ -196,12 +219,10 @@ function renderHome(app) {
     <div class="row"><a class="btn primary" href="#new">New collection</a><a class="btn" href="../art/">Find one in the Art Gallery</a></div>
     ${labCount ? `<p class="note">Cards in your Poke Lab binder on this browser (${labCount}) are ticked for you.</p>` : `<p class="note">Cards you've logged in <a href="../">Poke Lab</a> on this same browser are ticked for you.</p>`}
   </div>
-  ${items.length ? `<div class="list" style="gap:8px">${items.map(({ c, list, t }) => {
-    const img = cover(c, list);
-    return `<a class="coll" href="#c=${esc(c.id)}">${img ? `<img src="${esc(img)}" alt="" loading="lazy">` : `<span class="ph"></span>`}
-      <span><b>${esc(c.name)}</b><span class="m">${KIND[c.kind]} · ${t.have} of ${t.total} · ${t.pct}%</span><span class="bar"><i style="width:${t.pct}%"></i></span></span>
-      <span class="v">${t.need ? money(t.cost) : "Done"}<small>${t.need ? "to finish" + (t.missingUnpriced ? ", " + t.missingUnpriced + " unpriced" : "") : "all " + t.total + " cards"}</small></span></a>`;
-  }).join("")}</div>` : ""}`;
+  ${section("Bookmarked", starred)}
+  ${section("Binders", binders, "Cards you picked from your collections, laid out page by page.")}
+  ${section(headed ? "Collections" : "", rest)}
+  ${items.length && !S.colls.some(K.isBinder) ? `<p class="small muted" style="margin:0 2px">To make a binder, open a collection and press Add to a binder.</p>` : ""}`;
 }
 
 function renderNew(app) {
@@ -263,7 +284,7 @@ function renderColl(app) {
   const newest = list.reduce((m, r) => { const p = P[r.c.id]; return p && p.up && String(p.up) > m ? String(p.up) : m; }, "");
   app.innerHTML = `
   <div class="panel sum">
-    <div class="kind">${KIND[c.kind]}${c.series ? " · " + esc(c.series) : ""}${c.rarity ? " · " + esc(c.rarity) : ""}</div>
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="kind">${kindOf(c)}${c.series ? " · " + esc(c.series) : ""}${c.rarity ? " · " + esc(c.rarity) : ""}</div>${starBtn(c)}</div>
     <h2>${esc(c.name)}</h2>
     ${c.about ? `<p class="small muted" style="margin:-2px 0 8px">${esc(c.about)}</p>` : ""}
     <div class="nums">
@@ -272,7 +293,7 @@ function renderColl(app) {
       <div><span>Worth now</span><b>${money(t.haveValue)}</b></div>
     </div>
     <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
-    ${t.need ? `<a class="btn primary" href="#s=${esc(c.id)}" style="margin-top:10px">Shopping list · ${t.need} card${t.need === 1 ? "" : "s"}</a>` : ""}
+    <div class="row" style="margin-top:10px">${K.isBinder(c) ? `<a class="btn" href="#b=${esc(c.id)}">Binder pages</a>` : ""}${t.need ? `<a class="btn primary" href="#s=${esc(c.id)}">Shopping list · ${t.need} card${t.need === 1 ? "" : "s"}</a>` : ""}${shown.length ? `<button class="btn" type="button" id="toBinder">Add to a binder</button>` : ""}</div>
     <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} All ${t.total} at market: ${money(t.full)}.</p>
   </div>
   <div class="panel">
@@ -289,7 +310,7 @@ function renderColl(app) {
       ${secretN ? `<label class="check"><input type="checkbox" id="fSecret" ${c.secrets !== false ? "checked" : ""}> Include cards numbered past the set size, like secret rares (${secretN})</label>` : ""}
       <label class="check"><input type="checkbox" id="fLab" ${c.useLab !== false ? "checked" : ""}> Tick cards I have in Poke Lab on this browser</label>
       ${hiddenN ? `<button class="btn small" type="button" id="unhide">Bring back ${hiddenN} hidden card${hiddenN === 1 ? "" : "s"}</button>` : ""}
-      <p class="note">These change the cost to finish. Hide a single card from its details.${isList ? ` To add cards, use the <a href="../art/">Art Gallery</a>.` : ""}</p>
+      <p class="note">These change the cost to finish. ${K.isBinder(c) ? "Take a card out from its details. To add cards, open any collection and press Add to a binder." : `Hide a single card from its details.${isList ? ` To add cards, use the <a href="../art/">Art Gallery</a>.` : ""}`}</p>
     </details>
   </div>
   <div class="row" style="justify-content:space-between"><span class="small muted" id="pnote">${esc(refreshNote || (newest ? "Prices from TCGplayer via TCGdex, updated " + dayOf(newest) + "." : ""))}</span><button class="btn small" type="button" id="refresh">Refresh prices</button></div>
@@ -304,14 +325,11 @@ function renderColl(app) {
   const uh = $("#unhide"); if (uh) uh.addEventListener("click", () => { c.hidden = {}; save(); renderColl(app); });
   $("#refresh").addEventListener("click", () => loadPrices(c, true));
   $("#more").addEventListener("click", () => moreSheet(c));
+  wireStar(c, () => renderColl(app));
+  const tb = $("#toBinder"); if (tb) tb.addEventListener("click", () => binderSheet(shown.map(r => r.c.id), c));
   $("#cards").addEventListener("change", e => {
     const b = e.target.closest("[data-tick]"); if (!b) return;
-    const id = b.dataset.tick; c.checked = c.checked || {};
-    c.checked[id] = b.checked ? 1 : 0;
-    // a tick that matches Poke Lab needs no override
-    if (c.useLab !== false && OWNED.has(id) === b.checked) delete c.checked[id];
-    if (c.useLab === false && !b.checked) delete c.checked[id];
-    save();
+    setTick(c, b.dataset.tick, b.checked);
     const keepY = scrollY; renderColl(app); scrollTo(0, keepY);
   });
   $("#cards").addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) cardSheet(c, b.dataset.open); });
@@ -323,7 +341,7 @@ function rowHTML(r) {
   return `<div class="card${r.have ? " have" : ""}">
     <label class="tick"><input type="checkbox" data-tick="${esc(c.id)}" ${r.have ? "checked" : ""} aria-label="Have ${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}"></label>
     <button type="button" data-open="${esc(c.id)}" aria-label="Details for ${esc(c.name)}" style="border:0;padding:0;background:none"><img src="${esc(catImage(c, false))}" alt="" loading="lazy"></button>
-    <span class="t" data-open="${esc(c.id)}"><b>${esc(c.name)}</b><span>${esc(sub)}</span>${r.fromLab && r.have ? `<span><span class="chip">In Poke Lab${r.own && r.own.qty > 1 ? " ×" + r.own.qty : ""}</span></span>` : ""}</span>
+    <span class="t" data-open="${esc(c.id)}"><b>${esc(c.name)}</b><span>${esc(sub)}</span>${r.fromLab && r.have ? `<span><span class="chip">In Poke Lab${r.own && r.own.qty > 1 ? " ×" + r.own.qty : ""}</span></span>` : r.elsewhere && r.have ? `<span><span class="chip">Ticked in another collection</span></span>` : ""}</span>
     <span class="v" data-open="${esc(c.id)}">${money(v)}${fin ? `<small>${esc(fin)}</small>` : ""}</span>
   </div>`;
 }
@@ -349,11 +367,14 @@ function cardSheet(coll, id) {
     <div class="row" style="margin-top:12px">
       <a class="btn small" href="${esc(tcgSearch(q))}" target="_blank" rel="noopener">TCGplayer</a>
       <a class="btn small" href="${esc(ebaySold(q))}" target="_blank" rel="noopener">eBay sold</a>
-      <button class="btn small" type="button" id="cHide">${(coll.hidden || {})[id] ? "Bring back" : "Hide from this collection"}</button>
+      <button class="btn small" type="button" id="cBinder">Add to a binder</button>
+      ${K.isBinder(coll) ? `<button class="btn small" type="button" id="cOut">Take out of this binder</button>` : `<button class="btn small" type="button" id="cHide">${(coll.hidden || {})[id] ? "Bring back" : "Hide from this collection"}</button>`}
       <button class="btn small" type="button" data-close>Close</button>
     </div>`);
   const f = $("#cFin"); if (f) f.addEventListener("change", e => { coll.finish = coll.finish || {}; if (e.target.value) coll.finish[id] = e.target.value; else delete coll.finish[id]; save(); render(); });
-  $("#cHide").addEventListener("click", () => { coll.hidden = coll.hidden || {}; if (coll.hidden[id]) delete coll.hidden[id]; else coll.hidden[id] = 1; save(); closeSheet(); render(); toast(coll.hidden[id] ? "Hidden. Bring it back under Narrow this collection." : "Back in the collection"); });
+  $("#cBinder").addEventListener("click", () => binderSheet([id], coll, true));
+  const out = $("#cOut"); if (out) out.addEventListener("click", () => takeOut(coll, id));
+  const hide = $("#cHide"); if (hide) hide.addEventListener("click", () => { coll.hidden = coll.hidden || {}; if (coll.hidden[id]) delete coll.hidden[id]; else coll.hidden[id] = 1; save(); closeSheet(); render(); toast(coll.hidden[id] ? "Hidden. Bring it back under Narrow this collection." : "Back in the collection"); });
 }
 function moreSheet(c) {
   sheet(`<h2>${esc(c.name)}</h2>
@@ -363,7 +384,7 @@ function moreSheet(c) {
       <button class="btn" type="button" id="mShare">Share what I still need</button>
       <button class="btn" type="button" id="mTickAll">Tick every card shown</button>
       <button class="btn" type="button" id="mClear">Clear my ticks</button>
-      <button class="btn" type="button" id="mDel" style="color:var(--accent)">Delete this collection</button>
+      <button class="btn" type="button" id="mDel" style="color:var(--accent)">Delete this ${K.isBinder(c) ? "binder" : "collection"}</button>
       <button class="btn ghost" type="button" data-close>Done</button>
     </div>
     <p class="note">Ticks you make here stay in this collection. They don't add cards to your Poke Lab binder.</p>`);
@@ -385,7 +406,7 @@ function moreSheet(c) {
   });
   $("#mDel").addEventListener("click", () => {
     const i = S.colls.indexOf(c); S.colls.splice(i, 1); save(); closeSheet(); location.hash = "";
-    undoToast(`Deleted ${c.name}`, () => { S.colls.splice(i, 0, c); save(); location.hash = "c=" + c.id; });
+    undoToast(`Deleted ${c.name}`, () => { S.colls.splice(i, 0, c); save(); location.hash = (K.isBinder(c) ? "b=" : "c=") + c.id; });
   });
 }
 /* ---------- shopping list: the cards still needed, grouped by set, with a cart tick and a "got it" button ---------- */
@@ -447,6 +468,101 @@ function renderShop(app) {
     undoToast(`Ticked off ${card ? card.name : "the card"}`, () => { delete c.checked[id]; save(); render(); });
   }));
 }
+/* ---------- binders ---------- */
+function takeOut(b, id) {
+  const i = (b.ids || []).indexOf(id); if (i < 0) return;
+  b.ids.splice(i, 1); save(); closeSheet(); render();
+  const card = CAT.byId.get(id);
+  undoToast(`Took ${card ? card.name : "the card"} out of ${b.name}`, () => { b.ids.splice(i, 0, id); save(); render(); });
+}
+/* add cards to a binder you pick, or to a new one; from: the collection they came from */
+function binderSheet(ids, from, single) {
+  const binders = S.colls.filter(x => K.isBinder(x) && x !== from);
+  const card = single ? CAT.byId.get(ids[0]) : null;
+  const def = from ? (K.isBinder(from) ? from.name + " (copy)" : from.name + " binder") : "My binder";
+  sheet(`<h2>Add to a binder</h2>
+    <p class="small" style="margin:0 0 10px">${single ? `Puts ${esc(card ? card.name : "this card")} in the next empty pocket.` : `Adds the ${plural(ids.length, "card")} shown now, in this order. Cards already in the binder aren't added twice.`}</p>
+    ${binders.length ? `<ul class="results" style="margin:0 0 12px">${binders.map(b => `<li><button type="button" data-bin="${esc(b.id)}"><b>${esc(b.name)}</b><span>${plural((b.ids || []).length, "card")}</span></button></li>`).join("")}</ul>` : ""}
+    <div class="field"><label for="bName">${binders.length ? "Or make a new binder" : "Name your new binder"}</label><input type="text" id="bName" value="${esc(def)}" maxlength="80"></div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="bNew">Make new binder</button><button class="btn ghost" type="button" data-close>Cancel</button></div>`);
+  const carry = b => { if (from && from.finish) { b.finish = b.finish || {}; for (const id of ids) if (from.finish[id] && !b.finish[id]) b.finish[id] = from.finish[id]; } };
+  $("#sheet").querySelectorAll("[data-bin]").forEach(btn => btn.addEventListener("click", () => {
+    const b = coll(btn.dataset.bin); if (!b) return;
+    const before = (b.ids || []).slice(); const n = K.addToBinder(b, ids); carry(b);
+    closeSheet();
+    if (!n) { toast(single ? `Already in ${b.name}` : `All of these are already in ${b.name}`); return; }
+    save(); render();
+    undoToast(single ? `Added to ${b.name}` : `Added ${plural(n, "card")} to ${b.name}`, () => { b.ids = before; save(); render(); });
+    if (!single) location.hash = "b=" + b.id;
+  }));
+  $("#bNew").addEventListener("click", () => {
+    const name = ($("#bName").value || "").trim() || "My binder";
+    const b = K.newBinder(name, ids, from ? from.name : ""); carry(b);
+    S.colls.unshift(b); save(); closeSheet();
+    if (single) { render(); undoToast(`Made ${name}`, () => { S.colls.splice(S.colls.indexOf(b), 1); save(); render(); }); }
+    else location.hash = "b=" + b.id;
+  });
+}
+function renderBinder(app) {
+  const b = coll(view.id); if (!K.isBinder(b)) { location.hash = ""; return; }
+  const list = collRows(b), t = K.totals(list);
+  const { pocket, pages } = K.binderPages(list, b.pocket);
+  const pos = new Map(list.map((r, i) => [r.c.id, i]));
+  const pocketHTML = r => {
+    const v = r.value != null ? r.value : r.labValue;
+    return `<button type="button" class="pocket${r.have ? " have" : " miss"}" data-slot="${pos.get(r.c.id)}" aria-label="${esc(r.c.name)}, ${esc(r.c.setName)} ${esc(r.c.number)}${r.have ? ", have it" : ", still needed, " + money(v)}"><img src="${esc(catImage(r.c, false))}" alt="" loading="lazy">${r.have ? `<span class="ok" aria-hidden="true">✓</span>` : `<span class="pp">${money(v)}</span>`}</button>`;
+  };
+  app.innerHTML = `
+  <div class="panel sum">
+    <div class="row" style="justify-content:space-between;flex-wrap:nowrap"><div class="kind">Binder</div>${starBtn(b)}</div>
+    <h2>${esc(b.name)}</h2>
+    ${b.about ? `<p class="small muted" style="margin:-2px 0 8px">${esc(b.about)}</p>` : ""}
+    <div class="nums">
+      <div class="big"><span>${t.need ? "Cost to fill" : "Full"}</span><b>${t.need ? (t.missingUnpriced >= t.need ? "—" : money(t.cost)) : "✓"}</b></div>
+      <div><span>Have</span><b>${t.have}/${t.total}</b></div>
+      <div><span>Pages</span><b>${list.length ? pages.length : 0}</b></div>
+    </div>
+    <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
+    <div class="row" style="margin-top:10px"><a class="btn" href="#c=${esc(b.id)}">Checklist</a>${t.need ? `<a class="btn primary" href="#s=${esc(b.id)}">Shopping list · ${t.need}</a>` : ""}<button class="btn" type="button" id="more">More</button></div>
+  </div>
+  <div class="row" style="justify-content:space-between">
+    <div class="seg" role="group" aria-label="Cards per page">${[4, 9, 12].map(n => `<button type="button" data-pocket="${n}" aria-pressed="${pocket === n}">${n} a page</button>`).join("")}</div>
+    <span class="small muted" id="pnote">${esc(refreshNote)}</span>
+  </div>
+  ${list.length ? `<p class="small muted" style="margin:0 2px">Cards you have are in full colour; faded ones show what each still costs. Tap a card to tick it, move it or take it out.</p>
+  <div class="bpages">${pages.map((pg, k) => `<section class="bpage" aria-label="Page ${k + 1}"><h3>Page ${k + 1}</h3><div class="pockets p${pocket}">${pg.map(pocketHTML).join("")}${Array.from({ length: pocket - pg.length }, () => `<span class="pocket empty" aria-hidden="true"></span>`).join("")}</div></section>`).join("")}</div>`
+  : `<div class="panel empty">This binder is empty. Open any collection and press Add to a binder.</div>`}`;
+  $("#more").addEventListener("click", () => moreSheet(b));
+  wireStar(b, () => renderBinder(app));
+  app.querySelectorAll("[data-pocket]").forEach(x => x.addEventListener("click", () => { b.pocket = Number(x.dataset.pocket); save(); renderBinder(app); }));
+  app.querySelectorAll("[data-slot]").forEach(x => x.addEventListener("click", () => pocketSheet(b, Number(x.dataset.slot))));
+}
+function pocketSheet(b, i) {
+  const list = collRows(b), r = list[i]; if (!r) return;
+  const c = r.c, n = list.length, pocket = K.binderPages(list, b.pocket).pocket;
+  const v = r.value != null ? r.value : r.labValue;
+  const redraw = j => { const y = scrollY; renderBinder($("#app")); scrollTo(0, y); pocketSheet(b, j); };
+  sheet(`<div class="detail"><img src="${esc(catImage(c, true))}" alt="${esc(c.name)}">
+    <div><h2>${esc(c.name)}</h2>
+      <div class="small muted">${esc(c.setName)} · ${esc(c.number)}${c.printedTotal ? "/" + c.printedTotal : ""}${c.rarity ? "<br>" + esc(c.rarity) : ""}</div>
+      <div style="font:800 28px/1.1 var(--f-d);margin-top:8px">${money(v)}</div>
+      <div class="small muted">Page ${Math.floor(i / pocket) + 1}, pocket ${i % pocket + 1}</div>
+    </div></div>
+    <label class="check" style="margin-top:8px"><input type="checkbox" id="pHave" ${r.have ? "checked" : ""}> I have this card</label>
+    <div class="row" style="margin-top:6px"><button class="btn small" type="button" id="pPrev" ${i === 0 ? "disabled" : ""}>Move earlier</button><button class="btn small" type="button" id="pNext" ${i === n - 1 ? "disabled" : ""}>Move later</button></div>
+    <div class="row" style="margin-top:8px;flex-wrap:nowrap"><label for="pTo" class="small muted" style="white-space:nowrap">Move to spot</label><input type="number" id="pTo" min="1" max="${n}" value="${i + 1}" inputmode="numeric" style="width:90px;min-height:40px;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--sunk)"><span class="small muted">of ${n}</span><button class="btn small" type="button" id="pGo">Move</button></div>
+    <div class="row" style="margin-top:12px">
+      <button class="btn small" type="button" id="pInfo">Prices and links</button>
+      <button class="btn small" type="button" id="pOut">Take out of this binder</button>
+      <button class="btn small" type="button" data-close>Close</button>
+    </div>`);
+  $("#pHave").addEventListener("change", e => { setTick(b, c.id, e.target.checked); const y = scrollY; renderBinder($("#app")); scrollTo(0, y); });
+  $("#pPrev").addEventListener("click", () => { if (K.moveInBinder(b, i, i - 1)) { save(); redraw(i - 1); } });
+  $("#pNext").addEventListener("click", () => { if (K.moveInBinder(b, i, i + 1)) { save(); redraw(i + 1); } });
+  $("#pGo").addEventListener("click", () => { const j = Math.round(Number($("#pTo").value)) - 1; if (isFinite(j) && K.moveInBinder(b, i, j)) { save(); redraw(Math.max(0, Math.min(n - 1, j))); } });
+  $("#pInfo").addEventListener("click", () => cardSheet(b, c.id));
+  $("#pOut").addEventListener("click", () => takeOut(b, c.id));
+}
 function undoToast(msg, undo) {
   const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status");
   t.innerHTML = `${esc(msg)} <button type="button" style="margin-left:10px;background:none;border:0;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer;min-height:32px">Undo</button>`;
@@ -462,18 +578,18 @@ async function loadPrices(c, force) {
   fetching = fetchPrices(cards, force, (d, n) => {
     refreshNote = `Getting prices… ${d} of ${n}`;
     const el = $("#pnote"); if (el) el.textContent = refreshNote;
-    if (Date.now() - lastDraw > 1500 && (view.name === "coll" || view.name === "shop")) { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
+    if (Date.now() - lastDraw > 1500 && (view.name === "coll" || view.name === "shop" || view.name === "binder")) { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
   });
   const res = await fetching; fetching = null;
   refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : res.missed ? "One price site didn't answer, so some cards have no price. Try Refresh prices later." : "";
-  if (view.name === "coll" || view.name === "home" || view.name === "shop") { const y = scrollY; render(); scrollTo(0, y); }
+  if (["coll", "home", "shop", "binder"].includes(view.name)) { const y = scrollY; render(); scrollTo(0, y); }
 }
 
 /* ---------- start ---------- */
 render();
 Promise.all([catReady, labReady, loadFX()]).then(() => {
   route();
-  if (view.name === "coll" || view.name === "shop") loadPrices(coll(view.id), false);
+  if (["coll", "shop", "binder"].includes(view.name)) loadPrices(coll(view.id), false);
 });
-addEventListener("hashchange", () => { if (CAT && (view.name === "coll" || view.name === "shop")) loadPrices(coll(view.id), false); });
+addEventListener("hashchange", () => { if (CAT && ["coll", "shop", "binder"].includes(view.name)) loadPrices(coll(view.id), false); });
 }

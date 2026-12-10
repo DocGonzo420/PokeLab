@@ -48,4 +48,25 @@ assert.strictEqual(t.missingUnpriced, 79);
 const lab = K.rows(cat, { ...coll, useLab: false }, { prices, owned, fx: 1.1 });
 assert(!lab.find(x => x.c.id === "me5-1").have, "Poke Lab ticks can be turned off");
 assert(/need 81 of 83/.test(K.wantList({ name: "Pitch Black" }, rows)));
+
+// binders: an ordered list from a collection, no repeats, moves, pages, and ticks from other collections count
+const src = { id: "s1", kind: "set", key: "me5", checked: { "me5-6": 1, "me5-7": 0 } };
+const bnd = K.newBinder("Pitch Black binder", ["me5-6", "me5-7", "me5-8"], "Pitch Black");
+assert(K.isBinder(bnd) && bnd.kind === "list" && bnd.about === "From Pitch Black");
+assert.strictEqual(K.addToBinder(bnd, ["me5-8", "me5-9"]), 1, "no repeats");
+assert.deepStrictEqual(bnd.ids, ["me5-6", "me5-7", "me5-8", "me5-9"]);
+assert(K.moveInBinder(bnd, 3, 0)); assert.deepStrictEqual(bnd.ids, ["me5-9", "me5-6", "me5-7", "me5-8"]);
+assert(!K.moveInBinder(bnd, 0, -5), "already first");
+assert(K.moveInBinder(bnd, 0, 99)); assert.strictEqual(bnd.ids[3], "me5-9");
+const also = K.tickedElsewhere([src, bnd], bnd);
+assert(also.has("me5-6") && !also.has("me5-7"), "only ticks, not unticks, carry over");
+const br = K.rows(cat, bnd, { prices: {}, owned: new Map(), also });
+assert.deepStrictEqual(br.map(x => x.c.id), bnd.ids, "binder keeps its order");
+assert(br[0].have && br[0].elsewhere, "ticked in the set collection counts in the binder");
+bnd.checked["me5-6"] = 0;
+assert(!K.rows(cat, bnd, { prices: {}, owned: new Map(), also })[0].have, "an untick in the binder wins");
+const pg = K.binderPages(Array.from({ length: 20 }), 9);
+assert.deepStrictEqual(pg.pages.map(x => x.length), [9, 9, 2]);
+assert.strictEqual(K.binderPages([], 7).pocket, 9, "odd pocket counts fall back to 9");
+assert.strictEqual(K.binderPages([], 4).pages.length, 1);
 console.log("collect: all checks passed");
