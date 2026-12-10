@@ -96,20 +96,82 @@ function pickPrice(pr, finish, fx) {
   return null;
 }
 /* checked: 1 ticked, 0 unticked by hand (beats Poke Lab), missing -> Poke Lab decides */
-function has(coll, owned, c) {
+/* also: cards ticked in your other collections, which count in a binder (see tickedElsewhere) */
+function has(coll, owned, c, also) {
   const m = (coll.checked || {})[c.id];
   if (m === 1) return true; if (m === 0) return false;
+  if (also && also.has(c.id)) return true;
   return coll.useLab !== false && !!(owned && owned.has(c.id));
 }
 function rows(cat, coll, ctx) {
-  const prices = (ctx && ctx.prices) || {}, owned = ctx && ctx.owned, fx = ctx && ctx.fx;
+  const prices = (ctx && ctx.prices) || {}, owned = ctx && ctx.owned, fx = ctx && ctx.fx, also = ctx && ctx.also;
   return scoped(cat, coll).map(c => {
     const own = owned && owned.get(c.id);
     const fin = (coll.finish || {})[c.id] || "";
     const p = pickPrice(prices[c.id], fin, fx);
     const lab = own && own.value ? own.value : null;
-    return { c, have: has(coll, owned, c), fromLab: !!own && (coll.checked || {})[c.id] === undefined && coll.useLab !== false, own, price: p, value: p ? p.v : null, labValue: lab };
+    const mine = (coll.checked || {})[c.id];
+    return { c, have: has(coll, owned, c, also), fromLab: !!own && mine === undefined && !(also && also.has(c.id)) && coll.useLab !== false, elsewhere: mine === undefined && !!(also && also.has(c.id)), own, price: p, value: p ? p.v : null, labValue: lab };
   });
+}
+
+/* ---------- binders: a hand-ordered list of cards shown as binder pages ---------- */
+const isBinder = c => !!(c && c.binder);
+/* ids ticked by hand in every collection but this one, so a card you got for one collection shows as had in a binder */
+function tickedElsewhere(colls, except) {
+  const out = new Set();
+  for (const c of colls) if (c !== except) for (const [id, v] of Object.entries(c.checked || {})) if (v === 1) out.add(id);
+  return out;
+}
+/* a binder's ids are its pockets in order; null is an empty pocket you left on purpose */
+const trimEnd = ids => { while (ids.length && ids[ids.length - 1] == null) ids.pop(); return ids; };
+/* add ids after the last card, skipping ones already in it; returns how many went in */
+function addToBinder(b, ids) {
+  b.ids = trimEnd(b.ids || []); const have = new Set(b.ids.filter(Boolean)); let n = 0;
+  for (const id of ids) if (id && !have.has(id)) { b.ids.push(id); have.add(id); n++; }
+  if (b.hidden) for (const id of ids) delete b.hidden[id];
+  return n;
+}
+function newBinder(name, ids, from) {
+  const b = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 7), kind: "list", binder: true, ids: [], name, created: Date.now(), about: from ? "From " + from : "", series: "", rarity: "", secrets: true, useLab: true, checked: {}, hidden: {}, finish: {}, cols: 3, rows: 3 };
+  addToBinder(b, ids || []);
+  return b;
+}
+/* pocket grid: columns across by rows down, 1 to 6 each; older binders saved a pocket count */
+const GRID_PRESETS = [[2, 2], [3, 3], [4, 3], [4, 4]];
+function binderGrid(b) {
+  const ok = n => Number.isInteger(n) && n >= 1 && n <= 6;
+  if (b && ok(b.cols) && ok(b.rows)) return { cols: b.cols, rows: b.rows, per: b.cols * b.rows };
+  const old = { 4: [2, 2], 12: [4, 3], 16: [4, 4] }[b && b.pocket] || [3, 3];
+  return { cols: old[0], rows: old[1], per: old[0] * old[1] };
+}
+/* every pocket, page by page: ids padded with null to whole pages; minPages keeps blank pages you added */
+function binderLayout(b) {
+  const g = binderGrid(b), ids = b.ids || [];
+  let last = ids.length; while (last && ids[last - 1] == null) last--;
+  const pages = Math.max(1, Math.ceil(last / g.per), b.minPages || 0);
+  const slots = Array.from({ length: pages * g.per }, (_, i) => ids[i] || null);
+  return { ...g, pages, slots };
+}
+/* swap pockets i and j (a card onto an empty pocket just moves there) */
+function swapSlots(b, i, j) {
+  const ids = b.ids = b.ids || [];
+  if (i === j || i < 0 || j < 0 || !Number.isInteger(i) || !Number.isInteger(j)) return false;
+  while (ids.length <= Math.max(i, j)) ids.push(null);
+  if (!ids[i] && !ids[j]) { trimEnd(ids); return false; }
+  [ids[i], ids[j]] = [ids[j] || null, ids[i] || null];
+  trimEnd(ids); return true;
+}
+/* take a card out, leaving its pocket empty */
+function emptySlot(b, id) { const i = (b.ids || []).indexOf(id); if (i < 0) return -1; b.ids[i] = null; trimEnd(b.ids); return i; }
+/* close up the empty pockets, keeping the cards in order */
+function closeGaps(b) { const before = (b.ids || []).length; b.ids = (b.ids || []).filter(Boolean); return before - b.ids.length; }
+const gapCount = b => { const ids = trimEnd((b.ids || []).slice()); return ids.filter(x => !x).length; };
+/* move the card at index i to index j (0-based), shifting the rest; clamped */
+function moveInBinder(b, i, j) {
+  const ids = b.ids || []; if (i < 0 || i >= ids.length) return false;
+  j = Math.max(0, Math.min(ids.length - 1, j)); if (i === j) return false;
+  const [id] = ids.splice(i, 1); ids.splice(j, 0, id); return true;
 }
 function totals(list) {
   let have = 0, cost = 0, haveValue = 0, unpriced = 0, missingUnpriced = 0, full = 0;
@@ -130,6 +192,6 @@ function wantList(coll, list) {
   return `${coll.name}: need ${need.length} of ${t.total}, about ${money(t.cost)} to finish${t.missingUnpriced ? ` (${t.missingUnpriced} without a price)` : ""}\n` + lines.join("\n");
 }
 
-const api = { norm, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER };
+const api = { norm, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER, isBinder, tickedElsewhere, addToBinder, newBinder, moveInBinder, GRID_PRESETS, binderGrid, binderLayout, swapSlots, emptySlot, closeGaps, gapCount };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.CollCalc = api;
 })(typeof window !== "undefined" ? window : globalThis);

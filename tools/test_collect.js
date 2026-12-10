@@ -48,4 +48,37 @@ assert.strictEqual(t.missingUnpriced, 79);
 const lab = K.rows(cat, { ...coll, useLab: false }, { prices, owned, fx: 1.1 });
 assert(!lab.find(x => x.c.id === "me5-1").have, "Poke Lab ticks can be turned off");
 assert(/need 81 of 83/.test(K.wantList({ name: "Pitch Black" }, rows)));
+
+// binders: an ordered list from a collection, no repeats, moves, pages, and ticks from other collections count
+const src = { id: "s1", kind: "set", key: "me5", checked: { "me5-6": 1, "me5-7": 0 } };
+const bnd = K.newBinder("Pitch Black binder", ["me5-6", "me5-7", "me5-8"], "Pitch Black");
+assert(K.isBinder(bnd) && bnd.kind === "list" && bnd.about === "From Pitch Black");
+assert.strictEqual(K.addToBinder(bnd, ["me5-8", "me5-9"]), 1, "no repeats");
+assert.deepStrictEqual(bnd.ids, ["me5-6", "me5-7", "me5-8", "me5-9"]);
+assert(K.moveInBinder(bnd, 3, 0)); assert.deepStrictEqual(bnd.ids, ["me5-9", "me5-6", "me5-7", "me5-8"]);
+assert(!K.moveInBinder(bnd, 0, -5), "already first");
+assert(K.moveInBinder(bnd, 0, 99)); assert.strictEqual(bnd.ids[3], "me5-9");
+const also = K.tickedElsewhere([src, bnd], bnd);
+assert(also.has("me5-6") && !also.has("me5-7"), "only ticks, not unticks, carry over");
+const br = K.rows(cat, bnd, { prices: {}, owned: new Map(), also });
+assert.deepStrictEqual(br.map(x => x.c.id), bnd.ids, "binder keeps its order");
+assert(br[0].have && br[0].elsewhere, "ticked in the set collection counts in the binder");
+bnd.checked["me5-6"] = 0;
+assert(!K.rows(cat, bnd, { prices: {}, owned: new Map(), also })[0].have, "an untick in the binder wins");
+// grid page sizes, swaps, gaps
+assert.deepStrictEqual([K.binderGrid({ pocket: 12 }).cols, K.binderGrid({ pocket: 12 }).rows], [4, 3], "older 12-pocket binders read as 4 by 3");
+assert.strictEqual(K.binderGrid({ cols: 4, rows: 4 }).per, 16);
+assert.strictEqual(K.binderGrid({ cols: 9, rows: 2 }).per, 9, "out of range falls back to 3 by 3");
+const gb = K.newBinder("g", ["a", "b", "c", "d", "e"]); gb.cols = 2; gb.rows = 2;
+let L = K.binderLayout(gb); assert.strictEqual(L.pages, 2); assert.strictEqual(L.slots.length, 8); assert.strictEqual(L.slots[5], null);
+assert(K.swapSlots(gb, 0, 6)); assert.deepStrictEqual(gb.ids, [null, "b", "c", "d", "e", null, "a"], "a card onto an empty pocket moves there");
+assert(K.swapSlots(gb, 1, 4)); assert.deepStrictEqual(gb.ids.slice(0, 5), [null, "e", "c", "d", "b"], "two cards swap");
+assert(!K.swapSlots(gb, 5, 7), "two empty pockets: nothing to do");
+assert.strictEqual(gb.ids.length, 7, "trailing empties trimmed");
+assert.strictEqual(K.gapCount(gb), 2);
+assert.strictEqual(K.addToBinder(gb, ["f"]), 1); assert.strictEqual(gb.ids[7], "f", "new cards go after the last card");
+assert.strictEqual(K.emptySlot(gb, "c"), 2); assert.strictEqual(gb.ids[2], null);
+assert.deepStrictEqual(K.rows(cat, { kind: "list", ids: ["me5-1", null, "me5-2"] }, {}).map(x => x.c.id), ["me5-1", "me5-2"], "empty pockets aren't cards");
+assert.strictEqual(K.closeGaps(gb), 3); assert.deepStrictEqual(gb.ids, ["e", "d", "b", "a", "f"]);
+gb.minPages = 3; assert.strictEqual(K.binderLayout(gb).pages, 3, "blank pages you added stay");
 console.log("collect: all checks passed");
