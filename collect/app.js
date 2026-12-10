@@ -11,7 +11,7 @@ const norm = K.norm;
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const dayOf = at => { if (!at) return ""; const m = typeof at === "string" && at.match(/^(\d{4})[-/](\d{2})[-/](\d{2})/); const d = m ? new Date(+m[1], +m[2] - 1, +m[3]) : new Date(at); return isNaN(d) ? "" : MONTHS[d.getMonth()] + " " + d.getDate(); };
-const KIND = { pokemon: "Pokémon", set: "Set", artist: "Illustrator" };
+const KIND = { pokemon: "Pokémon", set: "Set", artist: "Illustrator", list: "Picked cards" };
 
 /* ---------- saved state ---------- */
 const KEY = "pokelab-collect-v1", PKEY = "pokelab-collect-prices-v1";
@@ -29,6 +29,9 @@ function saveP() {
   }, 400);
 }
 const coll = id => S.colls.find(c => c.id === id);
+/* the Art Gallery adds collections to the same saved list; pick them up when this page comes back into view */
+function reloadState() { try { const o = JSON.parse(localStorage.getItem(KEY) || "null"); if (o && o.v === 1) S = o; } catch (e) {} }
+addEventListener("storage", e => { if (e.key === KEY) { reloadState(); if (CAT) route(); } });
 
 function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 function sheet(html) { $("#sheet").innerHTML = `<div class="sheet" data-close-bg><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $("#sheet [role=dialog] button, #sheet [role=dialog] input, #sheet [role=dialog] select"); if (f) f.focus(); }
@@ -158,7 +161,9 @@ let view = { name: "home" };
 let ui = { show: "all", sort: "number", newKind: "pokemon", q: "" };
 function route() {
   const h = location.hash.slice(1);
+  if (!coll(h.slice(2))) reloadState();
   if (h.startsWith("c=") && coll(h.slice(2))) view = { name: "coll", id: h.slice(2) };
+  else if (h.startsWith("s=") && coll(h.slice(2))) view = { name: "shop", id: h.slice(2) };
   else if (h === "new") view = { name: "new" };
   else view = { name: "home" };
   render();
@@ -173,6 +178,7 @@ function render() {
   }
   if (view.name === "new") return renderNew(app);
   if (view.name === "coll") return renderColl(app);
+  if (view.name === "shop") return renderShop(app);
   renderHome(app);
 }
 
@@ -187,7 +193,7 @@ function renderHome(app) {
   <div class="panel">
     <h2>Build a collection</h2>
     <p style="margin:0 0 10px">Pick a Pokémon, a set or an illustrator. You get every card that fits with its market price, a box to tick as you get each one, and what it would cost to finish.</p>
-    <a class="btn primary" href="#new">New collection</a>
+    <div class="row"><a class="btn primary" href="#new">New collection</a><a class="btn" href="../art/">Find one in the Art Gallery</a></div>
     ${labCount ? `<p class="note">Cards in your Poke Lab binder on this browser (${labCount}) are ticked for you.</p>` : `<p class="note">Cards you've logged in <a href="../">Poke Lab</a> on this same browser are ticked for you.</p>`}
   </div>
   ${items.length ? `<div class="list" style="gap:8px">${items.map(({ c, list, t }) => {
@@ -248,39 +254,42 @@ function renderColl(app) {
   const c = coll(view.id); if (!c) { location.hash = ""; return; }
   const list = collRows(c), t = K.totals(list);
   const all = K.members(CAT, c);
-  const seriesList = [...new Set(all.map(x => x.series))];
-  const rarList = [...new Set(all.map(x => x.rarity).filter(Boolean))].sort();
+  const isList = c.kind === "list";
+  const seriesList = isList ? [] : [...new Set(all.map(x => x.series))];
+  const rarList = isList ? [] : [...new Set(all.map(x => x.rarity).filter(Boolean))].sort();
   const hiddenN = Object.keys(c.hidden || {}).filter(id => c.hidden[id]).length;
-  const secretN = all.filter(K.isSecret).length;
+  const secretN = isList ? 0 : all.filter(K.isSecret).length;
   const shown = sortRows(list.filter(r => ui.show === "all" || (ui.show === "need" ? !r.have : r.have)));
   const newest = list.reduce((m, r) => { const p = P[r.c.id]; return p && p.up && String(p.up) > m ? String(p.up) : m; }, "");
   app.innerHTML = `
   <div class="panel sum">
     <div class="kind">${KIND[c.kind]}${c.series ? " · " + esc(c.series) : ""}${c.rarity ? " · " + esc(c.rarity) : ""}</div>
     <h2>${esc(c.name)}</h2>
+    ${c.about ? `<p class="small muted" style="margin:-2px 0 8px">${esc(c.about)}</p>` : ""}
     <div class="nums">
       <div class="big"><span>${t.need ? "Cost to finish" : "Finished"}</span><b>${t.need ? money(t.cost) : "✓"}</b></div>
       <div><span>Have</span><b>${t.have}/${t.total}</b></div>
       <div><span>Worth now</span><b>${money(t.haveValue)}</b></div>
     </div>
     <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
+    ${t.need ? `<a class="btn primary" href="#s=${esc(c.id)}" style="margin-top:10px">Shopping list · ${t.need} card${t.need === 1 ? "" : "s"}</a>` : ""}
     <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} All ${t.total} at market: ${money(t.full)}.</p>
   </div>
   <div class="panel">
     <div class="grid3">
       <div class="field"><label for="fShow">Show</label><select id="fShow"><option value="all">All cards</option><option value="need">Cards I need</option><option value="have">Cards I have</option></select></div>
-      <div class="field"><label for="fSort">Sort</label><select id="fSort"><option value="number">Set and number</option><option value="new">Newest first</option><option value="high">Highest price</option><option value="low">Lowest price</option><option value="name">Name</option></select></div>
+      <div class="field"><label for="fSort">Sort</label><select id="fSort"><option value="number">${c.kind === "list" ? "As picked" : "Set and number"}</option><option value="new">Newest first</option><option value="high">Highest price</option><option value="low">Lowest price</option><option value="name">Name</option></select></div>
       <div class="field"><span>&nbsp;</span><button class="btn" type="button" id="more">More</button></div>
     </div>
     <details style="margin-top:8px" ${c.series || c.rarity || c.secrets === false || hiddenN ? "open" : ""}><summary class="small" style="cursor:pointer;min-height:32px;font-weight:600">Narrow this collection</summary>
       <div class="grid3" style="margin-top:6px">
         ${seriesList.length > 1 ? `<div class="field"><label for="fSeries">Era</label><select id="fSeries"><option value="">All eras</option>${seriesList.map(s => `<option ${s === c.series ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>` : ""}
-        <div class="field"><label for="fRar">Rarity</label><select id="fRar"><option value="">All rarities</option>${rarList.map(s => `<option ${s === c.rarity ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>
+        ${rarList.length ? `<div class="field"><label for="fRar">Rarity</label><select id="fRar"><option value="">All rarities</option>${rarList.map(s => `<option ${s === c.rarity ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>` : ""}
       </div>
       ${secretN ? `<label class="check"><input type="checkbox" id="fSecret" ${c.secrets !== false ? "checked" : ""}> Include cards numbered past the set size, like secret rares (${secretN})</label>` : ""}
       <label class="check"><input type="checkbox" id="fLab" ${c.useLab !== false ? "checked" : ""}> Tick cards I have in Poke Lab on this browser</label>
       ${hiddenN ? `<button class="btn small" type="button" id="unhide">Bring back ${hiddenN} hidden card${hiddenN === 1 ? "" : "s"}</button>` : ""}
-      <p class="note">These change the cost to finish. Hide a single card from its details.</p>
+      <p class="note">These change the cost to finish. Hide a single card from its details.${isList ? ` To add cards, use the <a href="../art/">Art Gallery</a>.` : ""}</p>
     </details>
   </div>
   <div class="row" style="justify-content:space-between"><span class="small muted" id="pnote">${esc(refreshNote || (newest ? "Prices from TCGplayer via TCGdex, updated " + dayOf(newest) + "." : ""))}</span><button class="btn small" type="button" id="refresh">Refresh prices</button></div>
@@ -289,7 +298,7 @@ function renderColl(app) {
   $("#fShow").addEventListener("change", e => { ui.show = e.target.value; renderColl(app); });
   $("#fSort").addEventListener("change", e => { ui.sort = e.target.value; renderColl(app); });
   const fs = $("#fSeries"); if (fs) fs.addEventListener("change", e => { c.series = e.target.value; save(); renderColl(app); });
-  $("#fRar").addEventListener("change", e => { c.rarity = e.target.value; save(); renderColl(app); });
+  const fr = $("#fRar"); if (fr) fr.addEventListener("change", e => { c.rarity = e.target.value; save(); renderColl(app); });
   const sec = $("#fSecret"); if (sec) sec.addEventListener("change", e => { c.secrets = e.target.checked; save(); renderColl(app); });
   $("#fLab").addEventListener("change", e => { c.useLab = e.target.checked; save(); renderColl(app); });
   const uh = $("#unhide"); if (uh) uh.addEventListener("click", () => { c.hidden = {}; save(); renderColl(app); });
@@ -350,6 +359,7 @@ function moreSheet(c) {
   sheet(`<h2>${esc(c.name)}</h2>
     <div class="field"><label for="mName">Name</label><input type="text" id="mName" value="${esc(c.name)}"></div>
     <div class="list" style="margin-top:12px">
+      <a class="btn" href="#s=${esc(c.id)}">Shopping list</a>
       <button class="btn" type="button" id="mShare">Share what I still need</button>
       <button class="btn" type="button" id="mTickAll">Tick every card shown</button>
       <button class="btn" type="button" id="mClear">Clear my ticks</button>
@@ -378,6 +388,65 @@ function moreSheet(c) {
     undoToast(`Deleted ${c.name}`, () => { S.colls.splice(i, 0, c); save(); location.hash = "c=" + c.id; });
   });
 }
+/* ---------- shopping list: the cards still needed, grouped by set, with a cart tick and a "got it" button ---------- */
+function shopText(c, groups, t) {
+  const lines = [`${c.name}: shopping list, ${t.need} card${t.need === 1 ? "" : "s"}, about ${money(t.cost)}${t.missingUnpriced ? ` (${t.missingUnpriced} without a price)` : ""}`];
+  for (const g of groups) { lines.push("", `${g.name} (${g.rows.length})`); for (const r of g.rows) lines.push(`${(c.cart || {})[r.c.id] ? "[x]" : "[ ]"} ${r.c.name} ${r.c.number}${r.c.printedTotal && /^\d+$/.test(r.c.number) ? "/" + r.c.printedTotal : ""}${r.c.rarity ? " · " + r.c.rarity : ""} · ${money(r.value != null ? r.value : r.labValue)}`); }
+  return lines.join("\n");
+}
+function renderShop(app) {
+  const c = coll(view.id); if (!c) { location.hash = ""; return; }
+  const list = collRows(c), t = K.totals(list);
+  const need = list.filter(r => !r.have);
+  const cart = c.cart || {};
+  const v = r => r.value != null ? r.value : r.labValue;
+  const map = new Map();
+  for (const r of need) { const k = r.c.setId; if (!map.has(k)) map.set(k, { name: r.c.setName, released: r.c.released, rows: [] }); map.get(k).rows.push(r); }
+  const groups = [...map.values()].sort((a, b) => b.rows.length - a.rows.length || String(b.released).localeCompare(String(a.released)));
+  for (const g of groups) g.rows.sort((a, b) => K.cmpNumber(a.c, b.c));
+  const inCart = need.filter(r => cart[r.c.id]);
+  const cartCost = inCart.reduce((s, r) => s + (v(r) || 0), 0);
+  const q = x => `${x.name} ${x.number}${x.printedTotal && /^\d+$/.test(x.number) ? "/" + x.printedTotal : ""} ${x.setName}`;
+  app.innerHTML = `
+  <div class="panel sum">
+    <div class="kind">Shopping list</div>
+    <h2>${esc(c.name)}</h2>
+    <div class="nums">
+      <div class="big"><span>Still to buy</span><b>${money(t.cost)}</b></div>
+      <div><span>Cards</span><b>${t.need}</b></div>
+      <div><span>In my cart</span><b>${inCart.length ? money(cartCost) : "0"}</b></div>
+    </div>
+    <p class="note">${t.missingUnpriced ? `${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the total. ` : ""}Tick a card when it's in a cart or on order. Press Got it when it arrives, and it's ticked off the checklist.</p>
+    <div class="row"><a class="btn" href="#c=${esc(c.id)}">Checklist</a><button class="btn" type="button" id="shShare">Share or copy</button><button class="btn" type="button" id="shPrint">Print</button></div>
+  </div>
+  ${groups.length > 1 ? `<p class="small muted" style="margin:0 2px">Sets with the most cards you need come first, so a seller with one set can fill several at once.</p>` : ""}
+  <div id="shopList" class="list" style="gap:12px">${groups.length ? groups.map(g => `<div class="panel" style="padding:12px 12px 6px">
+    <h3 style="margin:0 0 6px;font:700 16px/1.25 var(--f-d)">${esc(g.name)} <span class="small muted">· ${g.rows.length} card${g.rows.length === 1 ? "" : "s"} · ${money(g.rows.reduce((s, r) => s + (v(r) || 0), 0))}</span></h3>
+    <div class="list">${g.rows.map(r => `<div class="card${cart[r.c.id] ? " have" : ""}">
+      <label class="tick"><input type="checkbox" data-cart="${esc(r.c.id)}" ${cart[r.c.id] ? "checked" : ""} aria-label="In my cart: ${esc(r.c.name)} ${esc(r.c.number)}"></label>
+      <img src="${esc(catImage(r.c, false))}" alt="" loading="lazy">
+      <span class="t shop"><b>${esc(r.c.name)}</b><span>${esc(r.c.number)}${r.c.printedTotal && /^\d+$/.test(r.c.number) ? "/" + r.c.printedTotal : ""}${r.c.rarity ? " · " + esc(r.c.rarity) : ""}</span>
+        <span class="row" style="gap:6px;margin-top:4px"><a class="lk" href="${esc(tcgSearch(q(r.c)))}" target="_blank" rel="noopener">TCGplayer</a><a class="lk" href="${esc(ebaySold(q(r.c)))}" target="_blank" rel="noopener">eBay sold</a><button class="lk got" type="button" data-got="${esc(r.c.id)}">Got it</button></span></span>
+      <span class="v">${money(v(r))}</span>
+    </div>`).join("")}</div></div>`).join("") : `<div class="panel empty">Nothing left to buy. This collection is done.</div>`}</div>`;
+  $("#shShare").addEventListener("click", async () => {
+    const text = shopText(c, groups, t);
+    try { if (navigator.share) { await navigator.share({ title: c.name + " shopping list", text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(text); toast("Copied the shopping list"); } catch (e) { sheet(`<h2>Shopping list</h2><textarea style="width:100%;min-height:50vh" readonly>${esc(text)}</textarea><button class="btn" type="button" data-close>Close</button>`); }
+  });
+  $("#shPrint").addEventListener("click", () => print());
+  $("#shopList").addEventListener("change", e => {
+    const b = e.target.closest("[data-cart]"); if (!b) return;
+    c.cart = c.cart || {}; if (b.checked) c.cart[b.dataset.cart] = 1; else delete c.cart[b.dataset.cart];
+    save(); const y = scrollY; renderShop(app); scrollTo(0, y);
+  });
+  app.querySelectorAll("[data-got]").forEach(b => b.addEventListener("click", () => {
+    const id = b.dataset.got; c.checked = c.checked || {}; c.checked[id] = 1; if (c.cart) delete c.cart[id];
+    save(); const y = scrollY; renderShop(app); scrollTo(0, y);
+    const card = CAT.byId.get(id);
+    undoToast(`Ticked off ${card ? card.name : "the card"}`, () => { delete c.checked[id]; save(); render(); });
+  }));
+}
 function undoToast(msg, undo) {
   const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status");
   t.innerHTML = `${esc(msg)} <button type="button" style="margin-left:10px;background:none;border:0;color:inherit;text-decoration:underline;font-weight:700;cursor:pointer;min-height:32px">Undo</button>`;
@@ -393,18 +462,18 @@ async function loadPrices(c, force) {
   fetching = fetchPrices(cards, force, (d, n) => {
     refreshNote = `Getting prices… ${d} of ${n}`;
     const el = $("#pnote"); if (el) el.textContent = refreshNote;
-    if (Date.now() - lastDraw > 1500 && view.name === "coll") { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
+    if (Date.now() - lastDraw > 1500 && (view.name === "coll" || view.name === "shop")) { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
   });
   const res = await fetching; fetching = null;
   refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : res.missed ? "One price site didn't answer, so some cards have no price. Try Refresh prices later." : "";
-  if (view.name === "coll" || view.name === "home") { const y = scrollY; render(); scrollTo(0, y); }
+  if (view.name === "coll" || view.name === "home" || view.name === "shop") { const y = scrollY; render(); scrollTo(0, y); }
 }
 
 /* ---------- start ---------- */
 render();
 Promise.all([catReady, labReady, loadFX()]).then(() => {
   route();
-  if (view.name === "coll") loadPrices(coll(view.id), false);
+  if (view.name === "coll" || view.name === "shop") loadPrices(coll(view.id), false);
 });
-addEventListener("hashchange", () => { if (CAT && view.name === "coll") loadPrices(coll(view.id), false); });
+addEventListener("hashchange", () => { if (CAT && (view.name === "coll" || view.name === "shop")) loadPrices(coll(view.id), false); });
 }

@@ -66,6 +66,7 @@ function members(cat, coll) {
   if (coll.kind === "set") return cat.list.filter(c => c.setId === coll.key);
   if (coll.kind === "pokemon") { const p = cat.pokemon.find(x => x.dex === Number(coll.key)); return p ? p.cards.map(i => cat.list[i]) : []; }
   if (coll.kind === "artist") { const a = cat.artists.find(x => x.key === coll.key); return a ? a.cards.map(i => cat.list[i]) : []; }
+  if (coll.kind === "list") return (coll.ids || []).map(id => cat.byId.get(id)).filter(Boolean); // a hand-picked list, from the Art Gallery
   return [];
 }
 const numParts = n => { const m = String(n).match(/^(\D*)(\d+)(.*)$/); return m ? [m[1], Number(m[2]), m[3]] : [String(n), 0, ""]; };
@@ -78,7 +79,9 @@ function cmpNumber(a, b) {
 /* the collection's own scope: era, rarity, secret rares, cards hidden by hand */
 function scoped(cat, coll) {
   const hidden = coll.hidden || {};
-  return members(cat, coll).filter(c => !hidden[c.id] && (!coll.series || c.series === coll.series) && (!coll.rarity || c.rarity === coll.rarity) && (coll.secrets !== false || !isSecret(c))).sort(cmpNumber);
+  const list = members(cat, coll);
+  if (coll.kind === "list") return list.filter(c => !hidden[c.id]); // keeps its own order
+  return list.filter(c => !hidden[c.id] && (!coll.series || c.series === coll.series) && (!coll.rarity || c.rarity === coll.rarity) && (coll.secrets !== false || !isSecret(c))).sort(cmpNumber);
 }
 
 /* price object: { u: { finish: { m, l, mid, h } }, e: { t, a30 }, up, src, at } */

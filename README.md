@@ -52,6 +52,24 @@ Build a checklist around one Pokémon, one set or one illustrator: open `collect
 - **Share what I still need:** the missing cards with prices as a text list, to send or paste.
 - **Data:** `collect.json` adds illustrators, every Pokédex number on each card, and each card's TCGdex id to `cards.json`. Rebuild it with `python3 tools/build_collect.py <pokemon-tcg-data> <tcgdex cards-database> cards.json collect.json` after `cards.json` changes. Illustrators come from the Pokemon TCG API's data first and from TCGdex's [cards-database](https://github.com/tcgdex/cards-database) for cards it leaves blank (most Scarlet & Violet and Mega Evolution sets); 229 of 20,776 cards have no credit in either. Checks: `node tools/test_collect.js`.
 
+## Art Gallery
+
+For picking what to collect next: open `art/` (for example https://docgonzolabs.com/PokeLab/art/), or tap **Art Gallery** at the top of Poke Lab. It's its own page and can be added to the home screen.
+
+- **Illustrators:** every illustrator with four of their cards, how many illustration rares and full art cards they drew, and what a full set of their illustration rares (or every card) costs. The 30 illustrators from the TikTok budget-artist list are marked with their tier (Starter, Weekend, Bigger, IR-only, Grail) and can be shown on their own. Sort by cheapest illustration rare set, most illustration rares, newest or name.
+- **Themes as collections:** colours (blue, pastel, rainbow, dark…), places and weather (ocean, rain, night sky, forest, city…), moods (cozy, sleepy, spooky…), art styles (watercolour, painterly, cartoon…), what's in the picture (food, friends, flying…), plus Pokémon groups and types. Each theme opens as a whole collection with its cards and cost, narrowed by era, type, price per card or the best 9 to 54, and starts as a checklist in one tap.
+- **All cards:** the full card list with every filter at once (illustrator, Pokémon, type, colour, place, mood, style, what's in it, era, card kind, price per card), sorted by newest, price or best fit.
+- **Idea maker:** describe a collection in your own words ("cozy rainy day cards under $60", "blue water art by my TikTok list") or start from a photo, and get three ideas: the best match, one that fits your budget (or the cheapest of the best), and one binder page of 9. Each shows its cards and cost and starts as a collection or a shopping list. Surprise me picks a random theme.
+- **Picks:** add any card to your picks from its details, then start them as a collection.
+- **Prices:** a weekly TCGplayer market snapshot for every card (`art-prices.json`, refreshed on the `art-prices` branch every Monday by `.github/workflows/art.yml`), replaced by today's price when you open a card or when the Collections page has fetched one. A collection you start gets live prices like any other.
+- **Approximate by design:** colour, place, mood, style and scene themes come from a computer reading each card picture (the open [CLIP](https://huggingface.co/openai/clip-vit-base-patch32) model for themes, plain pixel counts for colours), so some cards land in the wrong theme. Hide them from a collection after you start it. Pokémon, type, illustrator and set filters are exact.
+- **From a photo:** matched by the photo's main colours on the phone. To match what's in the photo too, the page can download the same picture model (about 90 MB, once, from jsDelivr and Hugging Face) and run it on the phone.
+- **Data:** `art.json` (themes and three main colours per card), `art-emb.bin` (a short picture fingerprint per card, for typed words and photos), `art-vocab.json` (fingerprints for about 700 words), `art-model.json` (what turns the on-phone model's output into those fingerprints) and `art-prices.json`. All are built by `tools/build_art.py`, which runs in GitHub Actions (`.github/workflows/art.yml`) on any branch where it or the card list changes and commits the results; `tools/art-report.md` lists each theme's top cards to check by eye. Checks: `node tools/test_art.js`.
+
+### Shopping lists
+
+Every collection now has a **Shopping list**: the cards you still need, grouped by set (sets with the most cards you need first), each with its price, a box to tick when it's in a cart or on order, TCGplayer and eBay sold links, and **Got it**, which ticks the card off the checklist. Share, copy or print it. Collections started from the Art Gallery hold the exact cards picked, in their order.
+
 ## Con Mode
 
 For card shows and trade nights: open `con/` (for example https://docgonzolabs.com/PokeLab/con/). It's its own page, so it loads fast on a phone, and it can be added to the home screen as Con Mode.
