@@ -42,4 +42,17 @@ class Prefs(context: Context) {
     var scanIntervalMs: Int
         get() = sp.getInt("interval", 200)
         set(v) = sp.edit().putInt("interval", v.coerceIn(100, 1000)).apply()
+
+    /** Which cards the stream shows: auto (English and Japanese), en, jp, kr or cn. */
+    var cardLang: String
+        get() = (sp.getString("cardLang", "auto") ?: "auto").takeIf { it in LANGS } ?: "auto"
+        set(v) = sp.edit().putString("cardLang", v).apply()
+
+    companion object {
+        val LANGS = listOf("auto", "en", "jp", "kr", "cn")
+        fun langLabel(l: String) = when (l) { "en" -> "EN"; "jp" -> "JP"; "kr" -> "KR"; "cn" -> "CN"; else -> "Auto" }
+        fun langName(l: String) = when (l) {
+            "en" -> "English"; "jp" -> "Japanese"; "kr" -> "Korean"; "cn" -> "Chinese (Simplified)"; else -> "Auto (English and Japanese)"
+        }
+    }
 }

@@ -1,0 +1,132 @@
+/* Collection Builder math, with no page code so it can be checked on its own (node tools/test_collect.js).
+   A collection is a Pokemon (by National Pokedex number), a set, or an illustrator. */
+(function (root) {
+"use strict";
+const norm = s => String(s || "").normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const FIN_ORDER = ["normal", "holofoil", "reverseHolofoil", "1stEditionNormal", "1stEditionHolofoil", "unlimitedHolofoil"];
+const FIN_LABEL = { normal: "Normal", holofoil: "Holofoil", reverseHolofoil: "Reverse holo", "1stEditionNormal": "1st Edition", "1stEditionHolofoil": "1st Edition holo", unlimitedHolofoil: "Unlimited holo", cardmarket: "Cardmarket, from euros" };
+const finLabel = k => FIN_LABEL[k] || (k ? String(k).replace(/([A-Z])/g, " $1").replace(/^./, x => x.toUpperCase()) : "");
+
+/* "Ryuta Kusumi, CR CG gangs" and "A & B" credit two illustrators */
+function splitCredits(s) {
+  return String(s || "").split(/\s*(?:,|&|\band\b|\/)\s*/i).map(x => x.replace(/\s+/g, " ").trim()).filter(x => x.length > 1);
+}
+
+/* cards.json + collect.json -> one list the page works from */
+function buildCatalog(cards, extra) {
+  const sets = cards.sets.map((s, i) => ({ i, id: s[0], name: s[1], series: s[2], printedTotal: s[3] || 0, code: s[4], released: s[5], tdx: extra && extra.ts[i] || 0 }));
+  const list = cards.cards.map((r, i) => {
+    const set = sets[r[0]];
+    const id = r[5] || `${set.id}-${r[1]}`;
+    const dex = (extra && extra.dex[i]) || (r[8] ? [r[8]] : []);
+    const a = extra ? extra.a[i] : -1;
+    let tdx = "";
+    if (extra && extra.t[i]) tdx = extra.t[i];
+    else if (set.tdx) tdx = set.tdx[0] + "-" + (set.tdx[1] && /^\d+$/.test(r[1]) ? r[1].padStart(set.tdx[1], "0") : r[1]);
+    return { i, id, set, setId: set.id, setName: set.name, series: set.series, printedTotal: set.printedTotal, released: set.released, number: r[1], name: r[2],
+      rarity: cards.rarities[r[3]] || "", supertype: cards.supertypes[r[4]] || "", im: r[6], dex, artist: a >= 0 ? extra.artists[a] : "", tdx };
+  });
+  // illustrators: one entry per person, case and spacing ignored
+  const amap = new Map();
+  for (const c of list) for (const name of splitCredits(c.artist)) {
+    const k = norm(name); if (!k) continue;
+    let e = amap.get(k); if (!e) { e = { key: k, name, cards: [], names: new Map() }; amap.set(k, e); }
+    e.cards.push(c.i); e.names.set(name, (e.names.get(name) || 0) + 1);
+  }
+  const artists = [...amap.values()].map(e => ({ key: e.key, name: [...e.names.entries()].sort((a, b) => b[1] - a[1])[0][0], cards: e.cards }));
+  // Pokemon: every card that shows that Pokedex number (tag teams count for each)
+  const pmap = new Map();
+  for (const c of list) for (const d of c.dex) { if (!pmap.has(d)) pmap.set(d, []); pmap.get(d).push(c.i); }
+  const names = (extra && extra.names) || {};
+  const pokemon = [...pmap.entries()].map(([dex, ids]) => ({ dex, name: names[dex] || ("#" + dex), cards: ids })).sort((a, b) => a.dex - b.dex);
+  return { sets, list, artists, pokemon, byId: new Map(list.map(c => [c.id, c])) };
+}
+
+function searchPokemon(cat, q) {
+  const n = norm(q).replace(/^#/, ""); if (!n) return [];
+  if (/^\d+$/.test(n)) return cat.pokemon.filter(p => String(p.dex) === n);
+  const out = cat.pokemon.filter(p => norm(p.name).includes(n));
+  out.sort((a, b) => (norm(b.name).startsWith(n) - norm(a.name).startsWith(n)) || b.cards.length - a.cards.length);
+  return out.slice(0, 30);
+}
+function searchSets(cat, q) {
+  const n = norm(q);
+  const out = cat.sets.filter(s => !n || norm(s.name).includes(n) || norm(s.code) === n || norm(s.series).includes(n) || norm(s.id) === n);
+  return out.sort((a, b) => String(b.released).localeCompare(String(a.released))).slice(0, 40);
+}
+function searchArtists(cat, q) {
+  const n = norm(q); if (!n) return [...cat.artists].sort((a, b) => b.cards.length - a.cards.length).slice(0, 30);
+  const out = cat.artists.filter(a => a.key.includes(n) || n.split(" ").every(w => a.key.includes(w)));
+  out.sort((a, b) => (b.key.startsWith(n) - a.key.startsWith(n)) || b.cards.length - a.cards.length);
+  return out.slice(0, 30);
+}
+
+/* every card the collection could hold, before its own filters */
+function members(cat, coll) {
+  if (coll.kind === "set") return cat.list.filter(c => c.setId === coll.key);
+  if (coll.kind === "pokemon") { const p = cat.pokemon.find(x => x.dex === Number(coll.key)); return p ? p.cards.map(i => cat.list[i]) : []; }
+  if (coll.kind === "artist") { const a = cat.artists.find(x => x.key === coll.key); return a ? a.cards.map(i => cat.list[i]) : []; }
+  return [];
+}
+const numParts = n => { const m = String(n).match(/^(\D*)(\d+)(.*)$/); return m ? [m[1], Number(m[2]), m[3]] : [String(n), 0, ""]; };
+const isSecret = c => { const [pre, n, post] = numParts(c.number); return !!pre || !!post || (c.printedTotal > 0 && n > c.printedTotal); };
+function cmpNumber(a, b) {
+  if (a.set !== b.set) return String(a.released).localeCompare(String(b.released)) || a.set.i - b.set.i;
+  const x = numParts(a.number), y = numParts(b.number);
+  return x[0].localeCompare(y[0]) || x[1] - y[1] || x[2].localeCompare(y[2]);
+}
+/* the collection's own scope: era, rarity, secret rares, cards hidden by hand */
+function scoped(cat, coll) {
+  const hidden = coll.hidden || {};
+  return members(cat, coll).filter(c => !hidden[c.id] && (!coll.series || c.series === coll.series) && (!coll.rarity || c.rarity === coll.rarity) && (coll.secrets !== false || !isSecret(c))).sort(cmpNumber);
+}
+
+/* price object: { u: { finish: { m, l, mid, h } }, e: { t, a30 }, up, src, at } */
+function pickPrice(pr, finish, fx) {
+  if (!pr) return null;
+  const u = pr.u || {};
+  const ok = k => u[k] && typeof u[k].m === "number" && u[k].m > 0;
+  if (finish && finish !== "cardmarket" && ok(finish)) return { v: u[finish].m, finish, src: "tcg" };
+  for (const k of [...FIN_ORDER, ...Object.keys(u)]) if (ok(k) && (!finish || finish === "cardmarket" || !u[finish])) return { v: u[k].m, finish: k, src: "tcg" };
+  const e = pr.e && [pr.e.t, pr.e.a30].find(x => typeof x === "number" && x > 0);
+  if (e && fx > 0) return { v: e * fx, finish: "cardmarket", src: "cm" };
+  return null;
+}
+/* checked: 1 ticked, 0 unticked by hand (beats Poke Lab), missing -> Poke Lab decides */
+function has(coll, owned, c) {
+  const m = (coll.checked || {})[c.id];
+  if (m === 1) return true; if (m === 0) return false;
+  return coll.useLab !== false && !!(owned && owned.has(c.id));
+}
+function rows(cat, coll, ctx) {
+  const prices = (ctx && ctx.prices) || {}, owned = ctx && ctx.owned, fx = ctx && ctx.fx;
+  return scoped(cat, coll).map(c => {
+    const own = owned && owned.get(c.id);
+    const fin = (coll.finish || {})[c.id] || "";
+    const p = pickPrice(prices[c.id], fin, fx);
+    const lab = own && own.value ? own.value : null;
+    return { c, have: has(coll, owned, c), fromLab: !!own && (coll.checked || {})[c.id] === undefined && coll.useLab !== false, own, price: p, value: p ? p.v : null, labValue: lab };
+  });
+}
+function totals(list) {
+  let have = 0, cost = 0, haveValue = 0, unpriced = 0, missingUnpriced = 0, full = 0;
+  for (const r of list) {
+    const v = r.value != null ? r.value : r.labValue;
+    if (v != null) full += v; else unpriced++;
+    if (r.have) { have++; if (v != null) haveValue += v; }
+    else if (v != null) cost += v; else missingUnpriced++;
+  }
+  const total = list.length;
+  return { total, have, need: total - have, pct: total ? Math.round(have / total * 1000) / 10 : 0, cost, haveValue, full, unpriced, missingUnpriced };
+}
+const money = v => v == null || !isFinite(v) ? "—" : "$" + (Math.abs(v) >= 1000 ? Math.round(v).toLocaleString("en-US") : v.toFixed(2));
+function wantList(coll, list) {
+  const need = list.filter(r => !r.have);
+  const t = totals(list);
+  const lines = need.map(r => `${r.c.name} · ${r.c.setName} ${r.c.number}${r.c.printedTotal ? "/" + r.c.printedTotal : ""}${r.value != null ? " · " + money(r.value) : ""}`);
+  return `${coll.name}: need ${need.length} of ${t.total}, about ${money(t.cost)} to finish${t.missingUnpriced ? ` (${t.missingUnpriced} without a price)` : ""}\n` + lines.join("\n");
+}
+
+const api = { norm, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER };
+if (typeof module !== "undefined" && module.exports) module.exports = api; else root.CollCalc = api;
+})(typeof window !== "undefined" ? window : globalThis);
