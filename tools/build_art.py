@@ -119,7 +119,8 @@ THEMES = [
 ]
 TEMPLATES = ["an illustration of {}.", "a Pokemon card illustration showing {}.", "artwork of {}."]
 GROUP_RULES = {"setting": (1.6, 2), "mood": (1.5, 2), "style": (1.5, 1), "scene": (1.6, 3)}  # z at least, within the card's top N of the group
-KEEP = 600
+KEEP = 600        # regular cards kept per theme
+KEEP_FULL = 0.12  # share of full art cards kept per theme (themes are judged within each pool)
 
 # colour families measured on the artwork's pixels
 FAMS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "dark", "light", "grey"]
@@ -187,7 +188,8 @@ def load_cards(path, extra_path):
                 num = r[1]
                 tdx = ts[0] + "-" + (num.zfill(ts[1]) if ts[1] and num.isdigit() else num)
         out.append({"i": i, "id": cid, "name": r[2], "set": s[1], "setId": s[0], "series": s[2], "number": r[1],
-                    "rarity": d["rarities"][r[3]] if r[3] < len(d["rarities"]) else "", "url": url, "tdx": tdx})
+                    "rarity": d["rarities"][r[3]] if r[3] < len(d["rarities"]) else "", "url": url, "tdx": tdx,
+                    "supertype": d["supertypes"][r[4]] if r[4] < len(d["supertypes"]) else ""})
     return d, out
 
 
@@ -511,27 +513,44 @@ def main():
     print(f"{int(ok.sum())} pictures read, {n - int(ok.sum())} missing", flush=True)
 
     # ---- themes from CLIP ----
+    # Full art cards and regular cards are judged apart (a full art picture reads differently from the small
+    # art box of a regular card), so every theme has its share of illustration rares. Energy cards are left out.
     idx = np.where(ok)[0]
     E = emb[idx]
     T = np.stack([clip.concept(p) for _, _, _, p in THEMES])
     S = E @ T.T
-    Z = (S - S.mean(0)) / (S.std(0) + 1e-6)
+    full = np.array([cards[i]["rarity"] in FULL_ART for i in idx])
+    energy = np.array([cards[i]["supertype"] == "Energy" for i in idx])
+    pools = [(full & ~energy, lambda m: max(40, int(m * KEEP_FULL))), (~full & ~energy, lambda m: KEEP)]
+    picks = {}  # theme id -> [(score, card index)]
+    for pool, keep in pools:
+        pi = np.where(pool)[0]
+        if len(pi) < 20:
+            continue
+        Sp = S[pi]
+        Z = (Sp - Sp.mean(0)) / (Sp.std(0) + 1e-6)
+        for g, (zmin, top) in GROUP_RULES.items():
+            cols = [j for j, t in enumerate(THEMES) if t[1] == g]
+            Zg = Z[:, cols]
+            rank = (-Zg).argsort(1).argsort(1)
+            for jj, j in enumerate(cols):
+                sel = np.where((Zg[:, jj] >= zmin) & (rank[:, jj] < top))[0]
+                sel = sel[np.argsort(-Zg[sel, jj])][:keep(len(pi))]
+                picks.setdefault(THEMES[j][0], []).extend((float(Zg[s, jj]), int(idx[pi[s]])) for s in sel)
     themes = []
-    for g, (zmin, top) in GROUP_RULES.items():
-        cols = [j for j, t in enumerate(THEMES) if t[1] == g]
-        Zg = Z[:, cols]
-        rank = (-Zg).argsort(1).argsort(1)
-        for jj, j in enumerate(cols):
-            m = (Zg[:, jj] >= zmin) & (rank[:, jj] < top)
-            sel = np.where(m)[0]
-            sel = sel[np.argsort(-Zg[sel, jj])][:KEEP]
-            tid, grp, name, _ = THEMES[j]
-            themes.append({"id": tid, "g": grp, "name": name, "c": [int(idx[s]) for s in sel], "s": [int(round(float(Zg[s, jj]) * 10)) for s in sel]})
+    for tid, grp, name, _ in THEMES:
+        xs = sorted(picks.get(tid, []), key=lambda x: -x[0])
+        themes.append({"id": tid, "g": grp, "name": name, "c": [i for _, i in xs], "s": [int(round(z * 10)) for z, _ in xs]})
     # ---- colour themes ----
+    isfull = np.array([c["rarity"] in FULL_ART for c in cards])
+    noen = np.array([c["supertype"] != "Energy" for c in cards])
     for tid, name, key, at in COLOR_THEMES:
         col = fam[:, keys.index(key)]
-        sel = np.where(ok & (col >= at))[0]
-        sel = sel[np.argsort(-col[sel])][:COLOR_KEEP]
+        sel = []
+        for pool, keep in ((ok & noen & isfull, max(40, int((ok & noen & isfull).sum() * KEEP_FULL))), (ok & noen & ~isfull, COLOR_KEEP)):
+            s_ = np.where(pool & (col >= at))[0]
+            sel += list(s_[np.argsort(-col[s_])][:keep])
+        sel = sorted(sel, key=lambda s_: -col[s_])
         themes.append({"id": tid, "g": "color", "name": name, "c": [int(s) for s in sel], "s": [int(round(float(col[s]) * 100)) for s in sel]})
     # ---- shrink vectors for the phone (128 numbers) ----
     mu = E.mean(0)
@@ -579,10 +598,12 @@ def main():
     lines = ["# Art Gallery data", "",
              f"Built from {int(ok.sum())} of {n} catalogue pictures ({len(missing)} couldn't be read) with {MODEL if not a.fake_model else 'a stand-in model'}.",
              f"Typed-idea search uses vectors shrunk from 512 to {DIM} numbers; the top 200 cards for each theme match the full vectors' top 200 by {100 * np.mean(overlaps):.0f}% on average (lowest {100 * min(overlaps):.0f}%).",
-             "", "Theme | group | cards | top cards", "---|---|---|---"]
+             "", "Theme | group | cards | full art | top full art cards | top regular cards", "---|---|---|---|---|---"]
     for t in themes:
-        tops = ", ".join(f"{cards[i]['name']} ({cards[i]['set']})" for i in t["c"][:8])
-        lines.append(f"{t['name']} | {t['g']} | {len(t['c'])} | {tops}")
+        fa = [i for i in t["c"] if cards[i]["rarity"] in FULL_ART]
+        rg = [i for i in t["c"] if cards[i]["rarity"] not in FULL_ART]
+        name = lambda i: f"{cards[i]['name']} ({cards[i]['set']})"
+        lines.append(f"{t['name']} | {t['g']} | {len(t['c'])} | {len(fa)} | {', '.join(map(name, fa[:6]))} | {', '.join(map(name, rg[:6]))}")
     if missing:
         lines += ["", "Pictures that couldn't be read: " + ", ".join(missing[:60]) + (" ..." if len(missing) > 60 else "")]
     os.makedirs(os.path.dirname(a.report) or ".", exist_ok=True)
