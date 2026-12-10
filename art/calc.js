@@ -293,7 +293,8 @@ function ideas(A, q, ranked, live) {
   const price = c => priceOf(c, live);
   const size = q.size || 24;
   const out = [];
-  const add = (title, why, cards) => { if (cards.length && !out.some(o => o.ids.join() === cards.map(c => c.i).join())) out.push({ title, why, ids: cards.map(c => c.i), ...costOf(cards, live) }); };
+  const sig = ids => [...ids].sort((a, b) => a - b).join();
+  const add = (title, why, cards) => { if (cards.length && !out.some(o => sig(o.ids) === sig(cards.map(c => c.i)))) out.push({ title, why, ids: cards.map(c => c.i), ...costOf(cards, live) }); };
   const head = pool.slice(0, size);
   add("Best match", `The ${head.length} cards that fit best`, head);
   const budget = q.budget || 0;
@@ -303,10 +304,10 @@ function ideas(A, q, ranked, live) {
     add(`Under $${budget}`, `Best fits that add up to $${budget} or less`, pick);
   } else {
     const best = pool.slice(0, Math.max(40, size * 2)).filter(c => price(c) != null).sort((a, b) => price(a) - price(b)).slice(0, Math.min(12, size));
-    add("Cheapest of the best", "The 12 cheapest of the top matches", best);
+    add("Cheapest of the best", `The ${best.length} cheapest of the top matches`, best);
   }
   const irs = pool.filter(c => c.ir).slice(0, 9);
-  if (irs.length >= 3) add("One binder page", "The 9 best-fitting illustration rares", irs);
+  if (irs.length >= 3) add("One binder page", `The ${irs.length} best-fitting illustration rares`, irs);
   else add("One binder page", "The 9 best fits", pool.slice(0, 9));
   return out;
 }
