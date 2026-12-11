@@ -192,6 +192,30 @@ function wantList(coll, list) {
   return `${coll.name}: need ${need.length} of ${t.total}, about ${money(t.cost)} to finish${t.missingUnpriced ? ` (${t.missingUnpriced} without a price)` : ""}\n` + lines.join("\n");
 }
 
-const api = { norm, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER, isBinder, tickedElsewhere, addToBinder, newBinder, moveInBinder, GRID_PRESETS, binderGrid, binderLayout, swapSlots, emptySlot, closeGaps, gapCount };
+/* Poke Lab's own logged cards (IndexedDB "poke-lab", read only), shared by Collections and the Art Gallery */
+async function readLab() {
+  if (typeof indexedDB === "undefined" || !indexedDB) return null;
+  if (indexedDB.databases) { try { const dbs = await indexedDB.databases(); if (!dbs.some(d => d.name === "poke-lab")) return null; } catch (e) {} }
+  const db = await new Promise((res, rej) => { const r = indexedDB.open("poke-lab"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onupgradeneeded = () => { r.transaction.abort(); }; });
+  try {
+    if (!db.objectStoreNames.contains("cards")) return null;
+    return await new Promise((res, rej) => { const q = db.transaction("cards").objectStore("cards").getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
+  } finally { db.close(); }
+}
+/* the cards you have anywhere: Poke Lab first, then a tick in any collection. id -> where */
+function haveMap(owned, colls) {
+  const m = new Map();
+  if (owned) for (const id of owned.keys()) m.set(id, { lab: true, qty: owned.get(id).qty || 1 });
+  for (const c of colls || []) for (const [id, v] of Object.entries(c.checked || {})) if (v === 1 && !m.has(id)) m.set(id, { coll: c.name });
+  return m;
+}
+/* put cards into a picked-cards collection or a binder; returns how many were new */
+function addToList(c, ids) {
+  if (isBinder(c)) return addToBinder(c, ids);
+  c.ids = c.ids || []; const have = new Set(c.ids); let n = 0;
+  for (const id of ids) { if (c.hidden) delete c.hidden[id]; if (!have.has(id)) { c.ids.push(id); have.add(id); n++; } }
+  return n;
+}
+const api = { norm, readLab, haveMap, addToList, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER, isBinder, tickedElsewhere, addToBinder, newBinder, moveInBinder, GRID_PRESETS, binderGrid, binderLayout, swapSlots, emptySlot, closeGaps, gapCount };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.CollCalc = api;
 })(typeof window !== "undefined" ? window : globalThis);

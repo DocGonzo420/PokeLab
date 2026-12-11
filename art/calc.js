@@ -384,12 +384,33 @@ function f16(buf) { // Uint16 halves -> Float32Array
 function project(W, d, v) { const out = new Float32Array(d); for (let r = 0; r < 512; r++) { const x = v[r]; if (!x) continue; const o = r * d; for (let k = 0; k < d; k++) out[k] += x * W[o + k]; } return out; }
 
 /* a collection the Collections page can open: kind "list" holds the cards themselves */
+/* "find more like this" for a collection: the themes most of its cards share, or else the illustrators most of it is by */
+function likeQuery(A, idxs, opt = {}) {
+  let cards = idxs.map(i => A.cat.list[i]).filter(Boolean);
+  const q = { text: "", budget: 0, size: 0, kind: "", artists: [], dex: [], types: [], sets: [], series: "", themes: [], words: [], unknown: [], myList: false };
+  if (!cards.length) return q;
+  const share = f => cards.filter(f).length / cards.length;
+  q.kind = share(c => c.ir) >= 0.6 ? "ir" : share(c => kindOk(c, "full")) >= 0.6 ? "full" : "all";
+  // a mixed collection, like a whole set, is judged by its art cards
+  if (q.kind === "all") { const art = cards.filter(c => kindOk(c, "full")); if (art.length >= 6) { cards = art; q.kind = "full"; } }
+  // themes the collection has more of than cards in general do
+  const cnt = new Map(), total = A.cat.list.length;
+  for (const c of cards) for (const x of c.th || []) { const t = A.themeById.get(x.id); if (t && t.g !== "pokemon") cnt.set(x.id, (cnt.get(x.id) || 0) + 1); }
+  q.themes = [...cnt].map(([id, n]) => ({ id, n, lift: (n / cards.length) / (A.themeById.get(id).cards.length / total) }))
+    .filter(x => x.n >= Math.max(2, cards.length * 0.15) && x.lift >= 1.5).sort((a, b) => b.n * b.lift - a.n * a.lift).slice(0, 2).map(x => x.id);
+  if (!q.themes.length) { // otherwise the illustrators it leans on (leaving out one the collection is already all of)
+    const ac = new Map();
+    for (const c of cards) for (const n of K.splitCredits(c.artist)) { const k = norm(n); if (A.artistByKey.has(k) && k !== opt.skipArtist && !/\b5ban\b/.test(k)) ac.set(k, (ac.get(k) || 0) + 1); }
+    q.artists = [...ac].filter(([, n]) => n >= Math.max(2, cards.length * 0.04)).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([k]) => k);
+  }
+  return q;
+}
 function toCollection(A, name, about, ids, uid) {
   return { id: uid, kind: "list", key: "", ids: ids.map(i => A.cat.list[i].id), about, name, created: Date.now(), series: "", rarity: "", secrets: true, useLab: true, checked: {}, hidden: {}, finish: {} };
 }
 
 const api = { IR, FULL, KINDS, kindOk, TYPE_NAMES, GROUPS, TIERS, TIER_OF, TIER_LABEL, TIER_NOTE, FAMS, families, palette, parsePal, palDistance, toLab, hex, attach, setPrices, priceOf, costOf,
   artistStats, artistList, sortArtists, filterCards, sortCards, themeTop, themeFit, parseIdea, rankIdea, ideas, titleFor, surprise, THEME_WORDS,
-  vocabFrom, embFrom, sims, addVec, f16, project, toCollection, byNewest };
+  vocabFrom, embFrom, sims, addVec, f16, project, toCollection, likeQuery, byNewest };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.ArtCalc = api;
 })(typeof window !== "undefined" ? window : globalThis);
