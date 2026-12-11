@@ -81,4 +81,13 @@ assert.strictEqual(K.emptySlot(gb, "c"), 2); assert.strictEqual(gb.ids[2], null)
 assert.deepStrictEqual(K.rows(cat, { kind: "list", ids: ["me5-1", null, "me5-2"] }, {}).map(x => x.c.id), ["me5-1", "me5-2"], "empty pockets aren't cards");
 assert.strictEqual(K.closeGaps(gb), 3); assert.deepStrictEqual(gb.ids, ["e", "d", "b", "a", "f"]);
 gb.minPages = 3; assert.strictEqual(K.binderLayout(gb).pages, 3, "blank pages you added stay");
+// the Art Gallery's links: what you have, and adding cards to a list or binder
+const hv = K.haveMap(new Map([["me5-1", { qty: 2 }]]), [{ name: "Set A", checked: { "me5-1": 1, "me5-2": 1, "me5-3": 0 } }]);
+assert.deepStrictEqual(hv.get("me5-1"), { lab: true, qty: 2 }, "Poke Lab count wins");
+assert.deepStrictEqual(hv.get("me5-2"), { coll: "Set A" }); assert(!hv.has("me5-3"), "an untick isn't having it");
+assert.strictEqual(K.haveMap(null, []).size, 0);
+const pl = { kind: "list", ids: ["me5-1"], hidden: { "me5-2": 1 } };
+assert.strictEqual(K.addToList(pl, ["me5-1", "me5-2", "me5-3"]), 2); assert.deepStrictEqual(pl.ids, ["me5-1", "me5-2", "me5-3"]);
+assert(!pl.hidden["me5-2"], "a hidden card you add again shows again");
+const gb2 = K.newBinder("b", []); gb2.ids = ["x", null, "y", null]; assert.strictEqual(K.addToList(gb2, ["z", "x"]), 1); assert.deepStrictEqual(gb2.ids, ["x", null, "y", "z"], "binders keep their gaps");
 console.log("collect: all checks passed");

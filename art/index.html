@@ -112,6 +112,8 @@ td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .tile span{font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tile .p{font:700 15px/1.1 var(--f-d);font-variant-numeric:tabular-nums;color:var(--ink)}
 .tile.picked img{outline:3px solid var(--good);outline-offset:-3px}
+.tile{position:relative}
+.tile i.own{position:absolute;right:4px;top:4px;width:22px;height:22px;border-radius:50%;background:var(--good);color:#fff;font:800 13px/22px var(--f-b);font-style:normal;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.3)}
 .art{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:var(--r);background:var(--surface);text-decoration:none;color:var(--ink)}
 .art .strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 .art .strip img,.art .strip .ph{width:100%;aspect-ratio:63/88;border-radius:5px;object-fit:cover;background:var(--sunk)}
