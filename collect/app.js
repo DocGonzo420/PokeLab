@@ -150,7 +150,7 @@ async function fetchPrices(cards, force, onStep) {
 }
 
 /* ---------- views ---------- */
-let view = { name: "home" };
+let view = { name: "home" }, SHARED = null;
 let ui = { show: "all", sort: "number", newKind: "pokemon", q: "", look: "" };
 try { ui.look = localStorage.getItem("pokelab-collect-look") || "list"; } catch (e) { ui.look = "list"; }
 function route() {
@@ -159,6 +159,7 @@ function route() {
   if (h.startsWith("c=") && coll(h.slice(2))) view = { name: "coll", id: h.slice(2) };
   else if (h.startsWith("s=") && coll(h.slice(2))) view = { name: "shop", id: h.slice(2) };
   else if (h.startsWith("b=") && K.isBinder(coll(h.slice(2)))) view = { name: "binder", id: h.slice(2) };
+  else if (h.startsWith("share=")) { const t = h.slice(6); if (!SHARED || SHARED.t !== t) { SHARED = { t, wait: true }; K.decodeShare(t).then(o => { if (!SHARED || SHARED.t !== t) return; const u = K.unpackShare(o, uid()); SHARED = u ? { t, ...u } : { t, bad: true }; if (view.name === "shared") render(); if (u) loadPrices(u.coll, false); }); } view = { name: "shared" }; }
   else if (h === "new") view = { name: "new" };
   else view = { name: "home" };
   render();
@@ -175,6 +176,7 @@ function render() {
   if (view.name === "coll") return renderColl(app);
   if (view.name === "shop") return renderShop(app);
   if (view.name === "binder") return renderBinder(app);
+  if (view.name === "shared") return renderShared(app);
   renderHome(app);
 }
 
@@ -376,11 +378,65 @@ function cardSheet(coll, id) {
   const out = $("#cOut"); if (out) out.addEventListener("click", () => takeOut(coll, id));
   const hide = $("#cHide"); if (hide) hide.addEventListener("click", () => { coll.hidden = coll.hidden || {}; if (coll.hidden[id]) delete coll.hidden[id]; else coll.hidden[id] = 1; save(); closeSheet(); render(); toast(coll.hidden[id] ? "Hidden. Bring it back under Narrow this collection." : "Back in the collection"); });
 }
+/* a link that opens this collection or binder on anyone's phone; everything is packed into the link */
+function linkSheet(c) {
+  const what = K.isBinder(c) ? "binder" : "collection";
+  sheet(`<h2>Share a link to ${esc(c.name)}</h2>
+    <p class="small">Anyone who opens the link sees this ${what} with its cards${K.isBinder(c) ? " in your page layout" : ""}, and can save their own copy. Use it to move a ${what} to another phone or browser too.</p>
+    <label class="row small" style="gap:8px;margin-top:8px;flex-wrap:nowrap"><input type="checkbox" id="lHave" checked style="width:20px;height:20px"> <span>Show which cards I have</span></label>
+    <p class="note">The link is a snapshot. Changes you make later aren't in it, so share a new link after big changes. Your prices and your Poke Lab cards stay on this phone.</p>
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="lGo">Share link</button><button class="btn" type="button" data-close>Cancel</button></div>`);
+  $("#lGo").addEventListener("click", async () => {
+    const have = $("#lHave").checked ? collRows(c).filter(r => r.have).map(r => r.c.id) : null;
+    let url;
+    try { url = location.href.split("#")[0] + "#share=" + await K.encodeShare(K.packShare(c, have)); } catch (e) { toast("Couldn't make the link on this browser"); return; }
+    const title = `${c.name} (Poke Lab ${what})`;
+    try { if (navigator.share) { await navigator.share({ title, url }); closeSheet(); return; } } catch (e) { if (e && e.name === "AbortError") return; }
+    try { await navigator.clipboard.writeText(url); closeSheet(); toast("Copied the link"); }
+    catch (e) { sheet(`<h2>Link to ${esc(c.name)}</h2><textarea style="width:100%;min-height:30vh" readonly>${esc(url)}</textarea><button class="btn" type="button" data-close>Close</button>`); }
+  });
+}
+/* someone's shared link: a look at the collection, then save a copy */
+function renderShared(app) {
+  if (!SHARED || SHARED.wait) { app.innerHTML = `<div class="panel muted">Opening the shared collection…</div>`; return; }
+  if (SHARED.bad) { app.innerHTML = `<div class="panel"><h2>This link didn't open</h2><p>It may be cut short or come from a newer Poke Lab. Ask for the link again, and copy all of it.</p><a class="btn" href="#">Go to your collections</a></div>`; return; }
+  const c = SHARED.coll, theirs = new Set(SHARED.have);
+  const list = K.rows(CAT, c, { prices: P, owned: null, fx: S.fx.rate }).map(r => ({ ...r, have: theirs.has(r.c.id) }));
+  const t = K.totals(list), bind = K.isBinder(c), L = bind ? K.binderLayout(c) : null;
+  const known = list.filter(r => r.value != null), full = known.reduce((m, r) => m + r.value, 0);
+  app.innerHTML = `
+  <div class="panel sum">
+    <div class="kind">${bind ? "Shared binder" : "Shared collection · " + kindOf(c)}${c.series ? " · " + esc(c.series) : ""}${c.rarity ? " · " + esc(c.rarity) : ""}</div>
+    <h2>${esc(c.name)}</h2>
+    ${c.about ? `<p class="small muted" style="margin:-2px 0 8px">${esc(c.about)}</p>` : ""}
+    <div class="nums">
+      <div class="big"><span>All at market</span><b>${known.length ? money(full) : "—"}</b></div>
+      <div><span>Cards</span><b>${list.length}</b></div>
+      <div><span>${bind ? "Pages" : "They have"}</span><b>${bind ? L.pages : SHARED.have.length ? t.have : "—"}</b></div>
+    </div>
+    ${list.length ? "" : `<p class="note">None of these cards are in this phone's card list yet. Reload Poke Lab to get the newest list.</p>`}
+    ${SHARED.have.length ? `<p class="note">Cards with a check are ones the sender has${bind ? ` (${t.have} of ${t.total})` : ""}.</p>` : ""}
+    ${known.length < list.length ? `<p class="note" id="pnote">${esc(refreshNote || `${list.length - known.length} card${list.length - known.length === 1 ? " has" : "s have"} no price yet.`)}</p>` : ""}
+    ${SHARED.have.length ? `<label class="row small" style="gap:8px;margin-top:8px;flex-wrap:nowrap"><input type="checkbox" id="shTick" style="width:20px;height:20px"> <span>Also tick the cards they have (for moving your own collection)</span></label>` : ""}
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="shSave">Save to my collections</button><a class="btn" href="#">Not now</a></div>
+  </div>
+  ${list.length ? `<div class="pics" id="cards">${list.map(picHTML).join("")}</div>` : ""}`;
+  $("#cards") && $("#cards").addEventListener("click", e => { const b = e.target.closest("[data-open]"); const r = b && list.find(x => x.c.id === b.dataset.open); if (r) sheet(`<div class="detail"><img src="${esc(catImage(r.c, true))}" alt="${esc(r.c.name)}"><div><h2>${esc(r.c.name)}</h2><div class="small muted">${esc(r.c.setName)} · ${esc(r.c.number)}${r.c.rarity ? "<br>" + esc(r.c.rarity) : ""}</div><div style="font:800 28px/1.1 var(--f-d);margin-top:8px">${money(r.value)}</div></div></div><button class="btn" type="button" data-close style="margin-top:12px">Close</button>`); });
+  $("#shSave").addEventListener("click", () => {
+    reloadState();
+    const copy = JSON.parse(JSON.stringify(c)); copy.id = uid(); copy.created = Date.now();
+    if ($("#shTick") && $("#shTick").checked) for (const id of SHARED.have) copy.checked[id] = 1;
+    S.colls.unshift(copy); save(); SHARED = null;
+    toast(`Saved ${copy.name} to your collections`);
+    location.hash = (bind ? "b=" : "c=") + copy.id;
+  });
+}
 function moreSheet(c) {
   sheet(`<h2>${esc(c.name)}</h2>
     <div class="field"><label for="mName">Name</label><input type="text" id="mName" value="${esc(c.name)}"></div>
     <div class="list" style="margin-top:12px">
       <a class="btn" href="#s=${esc(c.id)}">Shopping list</a>
+      <button class="btn" type="button" id="mLink">Share a link to this ${K.isBinder(c) ? "binder" : "collection"}</button>
       <button class="btn" type="button" id="mShare">Share what I still need</button>
       <button class="btn" type="button" id="mTickAll">Tick every card shown</button>
       <button class="btn" type="button" id="mClear">Clear my ticks</button>
@@ -389,6 +445,7 @@ function moreSheet(c) {
     </div>
     <p class="note">Ticks you make here stay in this collection. They don't add cards to your Poke Lab binder.</p>`);
   $("#mName").addEventListener("change", e => { const v = e.target.value.trim(); if (v) { c.name = v; save(); render(); } });
+  $("#mLink").addEventListener("click", () => linkSheet(c));
   $("#mShare").addEventListener("click", async () => {
     const text = K.wantList(c, collRows(c));
     try { if (navigator.share) { await navigator.share({ title: c.name, text }); return; } } catch (e) { if (e && e.name === "AbortError") return; }
@@ -656,11 +713,11 @@ async function loadPrices(c, force) {
   fetching = fetchPrices(cards, force, (d, n) => {
     refreshNote = `Getting prices… ${d} of ${n}`;
     const el = $("#pnote"); if (el) el.textContent = refreshNote;
-    if (Date.now() - lastDraw > 1500 && (view.name === "coll" || view.name === "shop" || view.name === "binder")) { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
+    if (Date.now() - lastDraw > 1500 && (view.name === "coll" || view.name === "shop" || view.name === "binder" || view.name === "shared")) { lastDraw = Date.now(); const y = scrollY; render(); scrollTo(0, y); }
   });
   const res = await fetching; fetching = null;
   refreshNote = res.n && !res.reached ? "Couldn't reach the price sites. Saved prices are shown." : res.missed ? "One price site didn't answer, so some cards have no price. Try Refresh prices later." : "";
-  if (["coll", "home", "shop", "binder"].includes(view.name)) { const y = scrollY; render(); scrollTo(0, y); }
+  if (["coll", "home", "shop", "binder", "shared"].includes(view.name)) { const y = scrollY; render(); scrollTo(0, y); }
 }
 
 /* ---------- start ---------- */

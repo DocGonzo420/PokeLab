@@ -90,4 +90,31 @@ const pl = { kind: "list", ids: ["me5-1"], hidden: { "me5-2": 1 } };
 assert.strictEqual(K.addToList(pl, ["me5-1", "me5-2", "me5-3"]), 2); assert.deepStrictEqual(pl.ids, ["me5-1", "me5-2", "me5-3"]);
 assert(!pl.hidden["me5-2"], "a hidden card you add again shows again");
 const gb2 = K.newBinder("b", []); gb2.ids = ["x", null, "y", null]; assert.strictEqual(K.addToList(gb2, ["z", "x"]), 1); assert.deepStrictEqual(gb2.ids, ["x", null, "y", "z"], "binders keep their gaps");
-console.log("collect: all checks passed");
+// share links: pack, squeeze into a link, unpack; nothing odd gets through
+(async () => {
+  const sb = K.newBinder("Blue <b>", []); sb.ids = ["me5-1", null, "me5-2"]; sb.cols = 4; sb.rows = 3; sb.minPages = 2; sb.star = true; sb.checked = { "me5-1": 1 }; sb.hidden = { "me5-9": 1 }; sb.finish = { "me5-2": "holofoil", "bad id!": "holofoil", "me5-1": "gold" };
+  const packed = K.packShare(sb, ["me5-1"]);
+  for (const t of [await K.encodeShare(packed), "j" + Buffer.from(JSON.stringify(packed)).toString("base64url")]) {
+    assert(/^[zj][A-Za-z0-9_-]+$/.test(t), "link-safe");
+    const u = K.unpackShare(await K.decodeShare(t), "new1");
+    assert.deepStrictEqual(u.coll.ids, ["me5-1", null, "me5-2"], "keeps empty pockets");
+    assert.deepStrictEqual([u.coll.binder, u.coll.cols, u.coll.rows, u.coll.minPages], [true, 4, 3, 2]);
+    assert.deepStrictEqual(u.coll.finish, { "me5-2": "holofoil" }, "only real finishes on real ids");
+    assert.deepStrictEqual(u.coll.checked, {}, "your ticks don't become theirs"); assert(!u.coll.star);
+    assert.deepStrictEqual(u.have, ["me5-1"]); assert.strictEqual(u.coll.id, "new1"); assert.strictEqual(u.coll.name, "Blue <b>");
+  }
+  assert((await K.encodeShare(packed)).startsWith("z"), "squeezed where the browser can");
+  const setLink = K.unpackShare(K.packShare({ kind: "set", key: "me5", name: "Pitch Black", secrets: false, series: "Mega Evolution" }), "s1");
+  assert.deepStrictEqual([setLink.coll.kind, setLink.coll.key, setLink.coll.secrets, setLink.coll.series, setLink.coll.ids], ["set", "me5", false, "Mega Evolution", undefined]);
+  assert.strictEqual(K.unpackShare({ v: 1, k: "set", n: "x" }, "a"), null, "a set needs its key");
+  assert.strictEqual(K.unpackShare({ v: 2, k: "list" }, "a"), null);
+  assert.strictEqual(K.unpackShare({ v: 1, k: "evil" }, "a"), null);
+  const odd = K.unpackShare({ v: 1, k: "list", n: "  \u0007Hi  ", i: ["ok-1", "../x", 5, 0, "ok-2"] }, "a");
+  assert.deepStrictEqual(odd.coll.ids, ["ok-1", "ok-2"], "bad ids dropped, no gaps outside binders"); assert.strictEqual(odd.coll.name, "Hi");
+  assert.strictEqual(await K.decodeShare("zNOTVALID%%"), null); assert.strictEqual(await K.decodeShare("q123"), null); assert.strictEqual(await K.decodeShare(""), null);
+  const big = K.newBinder("Big", []); big.ids = Array.from({ length: 300 }, (_, i) => "sv3pt5-" + (i + 1));
+  const bt = await K.encodeShare(K.packShare(big, big.ids.slice(0, 150)));
+  assert(bt.length < 2500, "a 300-card binder fits in a short link (" + bt.length + ")");
+  console.log("collect: all checks passed");
+})().catch(e => { console.error(e); process.exitCode = 1; });
+
