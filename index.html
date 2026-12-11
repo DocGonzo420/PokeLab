@@ -1232,6 +1232,11 @@ async function scanShot(btn) {
   if (btn) btn.disabled = true;
   hint.textContent = "Reading the card…";
   try { navigator.vibrate && navigator.vibrate(20); } catch (e) {}
+  const altCrop = () => { if (!Scan.quad) return null; const q = Scan.quad; Scan.quad = null; try { return scanCrop(video, $("#scanBox"), $("#scanFrame")); } catch (e) { return null; } finally { Scan.quad = q; } };
+  /* an English card is matched by its picture first: a very close match with no reprints needs no reading at all */
+  let pic = null;
+  if (!isAsia() && ArtIdx.ready) { try { pic = artMatchBest([card, altCrop]); } catch (e) { pic = null; } if (pic && !(pic.sure && pic.cands.length)) pic = null; }
+  if (pic && pic.groupLen <= 1 && artLooks(pic) === 2) return artFound(run, pic.cv, pic);
   let w = null;
   try { w = await ocrWorker(t => { if (run === Scan.run) hint.textContent = t; }); } catch (e) {}
   if (run !== Scan.run) return;
@@ -1257,18 +1262,22 @@ async function scanShot(btn) {
     }
     if (run !== Scan.run) return;
   }
-  if (r.number && r.cands.length) return scanFound(run, card, text, r, w);
+  if (r.number && r.cands.length) {
+    /* reprints that share the picture: the number says which; otherwise the picture backs up the number */
+    let pick = pic ? artByNumber(pic, r) : null;
+    if (!pick && !isAsia() && ArtIdx.ready) try { pick = artConfirm(r.cands, artPrints(card)); } catch (e) {}
+    return scanFound(run, card, text, r, w, pick || undefined);
+  }
+  if (pic) return artFound(run, pic.cv, pic);
   /* no number read: match the picture and the name instead, then come back to the camera after Add */
   let m = null;
-  if (!isAsia() && w) {
+  if (!isAsia()) {
     hint.textContent = "Can't read the number. Matching the picture…";
     try {
       await loadArtIdx();
-      const nameText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || "";
+      const nameText = w ? ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || "" : "";
       if (run !== Scan.run) return;
-      let alt = null;
-      if (Scan.quad) { const q = Scan.quad; Scan.quad = null; try { alt = scanCrop(video, $("#scanBox"), $("#scanFrame")); } catch (e) {} Scan.quad = q; }
-      m = artMatchBest([card, alt], nameText);
+      m = artMatchBest([card, altCrop()], nameText);
     } catch (e) { m = null; }
     if (run !== Scan.run) return;
     if (m && !m.cands.length) m = null;
@@ -1922,8 +1931,16 @@ function artBits(g, W, H, box) {
   const w = new Array(ART_W / 2).fill(0); vals.forEach((v, i) => { if (v > med) w[i >> 5] |= 1 << (i & 31); });
   return w.map(x => x >>> 0);
 }
-/* fingerprint of a flattened card picture, as it lies and turned upside down */
+/* fingerprint of a flattened card picture, as it lies and turned upside down.
+   A big picture is shrunk to 352 rows first: the fingerprint only keeps 32 x 32 averages, so it comes out the
+   same (a bit or two of 240 at most) and takes a tenth of the time, which lets the scanner check every look. */
+const ART_ROWS = 352;
 function artPrints(cv) {
+  if (cv && cv.height > ART_ROWS * 1.15) {
+    const s = document.createElement("canvas"); s.height = ART_ROWS; s.width = Math.max(16, Math.round(cv.width * ART_ROWS / cv.height));
+    const g = s.getContext("2d", { willReadFrequently: true }); g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+    g.drawImage(cv, 0, 0, s.width, s.height); cv = s;
+  }
   const W = cv.width, H = cv.height; if (W < 16 || H < 16) return null;
   const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
   const g = new Float64Array(W * H);
@@ -2021,7 +2038,7 @@ function artMatch(prints, text, numHint) {
   /* sure: a close picture well ahead of the rest; a read name the picture agrees with; or a read name with only a few printings */
   const sure = (ArtIdx.ready && ((top.d <= ART_SURE && lead >= ART_LEAD) || (top.named && top.d <= ART_NAMED && lead >= 12)))
     || (top.named && names.size === 1 && group.length <= 4 && lead >= 12);
-  return { cands: [...group, ...rest].slice(0, 12).map(x => Cat.cards[x.i]), sure, q: ar.q, groupLen: group.length, key: "art:" + topC.n + ":" + (top.d < 120 ? artKeyOf(topC) : ""), d: top.d, named: top.named };
+  return { cands: [...group, ...rest].slice(0, 12).map(x => Cat.cards[x.i]), sure, q: ar.q, groupLen: group.length, key: "art:" + topC.n + ":" + (top.d < 120 ? artKeyOf(topC) : ""), d: top.d, lead, named: top.named };
 }
 /* reorder cards with the same number by how much they look like the picture, so the right set comes first */
 function artSort(cands, prints) {
@@ -2032,6 +2049,30 @@ function artSort(cands, prints) {
   if (best > ART_NAMED) return cands;
   return [...cands].sort((a, b) => (ds.get(a) <= best + ART_SAME ? 0 : 1) - (ds.get(b) <= best + ART_SAME ? 0 : 1));
 }
+/* the cards with a read number that the picture backs up: { cands, unique } (the look-alikes first), or null
+   when none of them looks like the picture. A picture that isn't sure among all 20,000 cards is still telling
+   among the few with one number (an unrelated card sits about 120 bits away), and a misread number almost never
+   lands on a card that also looks the same, so one reading is enough when this agrees. */
+function artConfirm(cands, prints) {
+  if (!ArtIdx.ready || !prints || !cands || !cands.length) return null;
+  const ar = artRank(prints, 1); if (!ar.q) return null;
+  const ds = cands.map(c => { const i = Cat.cards.indexOf(c); return { c, d: i >= 0 && ArtIdx.has[i] ? artDist(i, ar.q) : 999 }; });
+  const best = Math.min(...ds.map(x => x.d));
+  if (best > ART_NAMED) return null;
+  const near = ds.filter(x => x.d <= best + ART_SAME).map(x => x.c);
+  return { cands: [...near, ...cands.filter(c => !near.includes(c))], unique: near.length === 1 };
+}
+/* reprints that share a picture: the read number says which printing it is */
+function artByNumber(m, r) {
+  if (!m || !r || !r.cands || !r.cands.length) return null;
+  const group = m.cands.slice(0, Math.max(1, m.groupLen)), ids = new Set(r.cands.map(c => c.id));
+  const hit = group.filter(c => ids.has(c.id)); if (!hit.length) return null;
+  return { cands: [...hit, ...m.cands.filter(c => !hit.includes(c))], unique: hit.length === 1 };
+}
+/* how many looks in a row a sure picture match needs: a very close match with a clear lead is enough on two
+   (none of the test reads at that cut-off was wrong), any other sure match on three */
+const ART_FAST = 52, ART_FAST_LEAD = 18;
+const artLooks = m => m.d <= ART_FAST && m.lead >= ART_FAST_LEAD ? 2 : 3;
 /* the card in a whole photo: laid flat along its edges if they're found, and the photo as it is */
 function photoCards(src, sw, sh) {
   const out = [];
@@ -2068,7 +2109,7 @@ function stopScan() {
   clearTimeout(Scan.focusTimer); clearTimeout(Scan.idleTimer);
   Scan.stream = null; Scan.track = null; Scan.torch = false; Scan.caps = {}; Scan.quad = null;
 }
-function scanCrop(video, box, frame) {
+function scanCrop(video, box, frame, maxH = 1100) {
   const vw = video.videoWidth, vh = video.videoHeight; if (!vw || !vh) return null;
   const b = box.getBoundingClientRect(), f = frame.getBoundingClientRect(); if (!b.width || !f.width) return null;
   const s = Math.max(b.width / vw, b.height / vh), ox = (b.width - vw * s) / 2, oy = (b.height - vh * s) / 2;
@@ -2078,13 +2119,13 @@ function scanCrop(video, box, frame) {
     if (m) {
       const q = [[0.01, 0.01], [0.99, 0.01], [0.99, 0.99], [0.01, 0.99]].map(([u, v]) => { const p = quadPoint(m, u, v); return { x: (p.x / 100 * b.width - ox) / s, y: (p.y / 100 * b.height - oy) / s }; });
       const ch = (Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y) + Math.hypot(q[2].x - q[1].x, q[2].y - q[1].y)) / 2;
-      const h = Math.round(Math.min(1100, Math.max(300, ch))), w = Math.round(h * 63 / 88);
+      const h = Math.round(Math.min(maxH, Math.max(Math.min(300, maxH), ch))), w = Math.round(h * 63 / 88);
       try { const flat = flattenQuad(video, vw, vh, q, w, h); if (flat) return flat; } catch (e) {}
     }
   }
   let x = (f.left - b.left - ox) / s, y = (f.top - b.top - oy) / s, w = f.width / s, h = f.height / s;
   x = Math.max(0, x); y = Math.max(0, y); w = Math.min(vw - x, w); h = Math.min(vh - y, h);
-  const k = Math.min(1, 1100 / h);
+  const k = Math.min(1, maxH / h);
   const cv = document.createElement("canvas"); cv.width = Math.round(w * k); cv.height = Math.round(h * k);
   cv.getContext("2d").drawImage(video, x, y, w, h, 0, 0, cv.width, cv.height);
   return cv;
@@ -2139,70 +2180,126 @@ async function startScan() {
     add.step = "pick"; renderAdd();
   }
 }
+/* The scanner, picture first (as fast as Poke Lab Live, which reads every frame and settles on the first sure
+   answer). On English cards each look is matched by its picture fingerprint, which takes a few milliseconds,
+   while the text reader works on the number in the background. A sure picture seen on two or three looks in a
+   row is the card. The number only decides between reprints that share a picture, and one reading of it is
+   enough when the picture agrees. Japanese, Korean and Chinese cards have no picture fingerprints, so they are
+   read by their number as before (two matching readings). */
 async function scanLoop(run) {
   const video = $("#scanVideo"), box = $("#scanBox"), frame = $("#scanFrame"), hint = $("#scanHint");
-  let w;
-  try { w = await ocrWorker(t => { if (run === Scan.run) hint.textContent = t; }); }
-  catch (e) { if (run === Scan.run) hint.textContent = "The text reader couldn't load, so the camera can't read numbers. Tap Scan now and search instead."; return; }
-  if (run !== Scan.run) return;
-  if (isAsia() && !Asia.data[scanLang()]) {
-    try { await loadAsia(scanLang(), t => { if (run === Scan.run) hint.textContent = t; }); }
-    catch (e) { if (run === Scan.run) hint.textContent = `The ${langName(scanLang())} card list couldn't load, so cards can't be matched yet. Check your connection and start the scan again.`; return; }
+  const english = !isAsia();
+  /* the picture fingerprints and the text reader load side by side; the picture can match cards before the reader is ready */
+  if (english) loadArtIdx();
+  let w = null, wFailed = false;
+  const wReady = ocrWorker(t => { if (run === Scan.run && !(english && ArtIdx.ready) && !scanShotMode()) hint.textContent = t; }).then(x => { w = x; }, () => { wFailed = true; });
+  if (!english) {
+    await wReady;
     if (run !== Scan.run) return;
+    if (!w) { hint.textContent = "The text reader couldn't load, so the camera can't read numbers. Tap Scan now and search instead."; return; }
+    if (!Asia.data[scanLang()]) {
+      try { await loadAsia(scanLang(), t => { if (run === Scan.run) hint.textContent = t; }); }
+      catch (e) { if (run === Scan.run) hint.textContent = `The ${langName(scanLang())} card list couldn't load, so cards can't be matched yet. Check your connection and start the scan again.`; return; }
+      if (run !== Scan.run) return;
+    }
   }
-  /* the picture fingerprints load in the background; until then only the number is read */
-  if (!isAsia()) loadArtIdx();
   if (scanShotMode()) { hint.textContent = Scan.added ? scanAddedMsg() : "Line the card up in the frame, then tap Scan card."; return; }
-  const guide = autoFrameOn() ? "Put a card in view. The frame finds it, then reads the number or matches the picture." : "Line the frame up with the card, with the card number inside the yellow box.";
+  const guide = autoFrameOn() ? "Put a card in view. The frame finds it and matches the picture and number." : "Line the frame up with the card, with the card number inside the yellow box.";
   const skipping = () => !!Scan.skipKey || Scan.skipIdx >= 0;
   hint.textContent = skipping() ? scanAddedMsg() : guide;
-  let started = Date.now(), last = "", warned = false, lastNum = Date.now(), lastArt = "", nameText = "", nameAt = 0, tick = 0;
+  let started = Date.now(), last = "", warned = false, lastNum = Date.now(), nameText = "", nameAt = 0, tick = 0;
+  let job = null;                 /* the text reader's current look */
+  let artKey = "", artRun = 0;    /* the sure picture match and how many looks in a row it held */
+  let pend = null;                /* a sure picture shared by reprints, waiting for the number: { m, at } */
+  let read = null;                /* the last number read: { r, at } */
+  /* still the card that was just added? (by its number, or by its picture) */
+  const stillAdded = r => (Scan.skipKey && r.number && scanKey(r.number) === Scan.skipKey) || (Scan.skipIdx >= 0 && r.cands.some(c => c === Cat.cards[Scan.skipIdx]));
   Scan.skipSeen = Date.now();
   while (run === Scan.run) {
     if (document.hidden || video.readyState < 2 || Scan.hold) { await pause(300); continue; }
-    const card = scanCrop(video, box, frame); if (!card) { await pause(200); continue; }
-    /* no number for a moment: every other look reads the name line instead, as Poke Lab Live does */
-    const useArt = !isAsia() && ArtIdx.ready, noNum = !last && Date.now() - lastNum > 1500;
-    const readName = useArt && noNum && ++tick % 2 === 0;
-    let r = null, text = "";
-    try {
-      if (readName) { nameText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || ""; nameAt = Date.now(); }
-      else { Scan.alt = !Scan.alt; text = ((await w.recognize(firstStrip(card, Scan.alt))).data.text) || ""; r = matchOCR(text); }
-    } catch (e) {}
-    if (run !== Scan.run) return;
-    if (r && r.number && r.cands.length && Scan.skipKey && scanKey(r.number) === Scan.skipKey) {
-      /* the card that was just added is still in the frame: wait for the next one */
-      Scan.skipSeen = Date.now(); last = ""; lastArt = ""; started = lastNum = Date.now(); box.classList.remove("seen");
-      await pause(150); continue;
-    }
-    if (r && r.number && r.cands.length) {
-      const key = scanKey(r.number);
-      Scan.skipKey = ""; Scan.skipIdx = -1; lastNum = Date.now(); lastArt = "";
-      if (key === last) return scanFound(run, card, text, r, w);
-      last = key; box.classList.add("seen"); hint.textContent = `Reading ${r.number}… hold still`;
-    } else if (!readName && (!last || !isAsia())) {
-      /* (Asian cards alternate two readings of the small number, so one missed reading doesn't clear the last one) */
-      if (last) hint.textContent = warned ? hint.textContent : guide;
-      last = ""; box.classList.remove("seen");
-    }
-    if (useArt && noNum) {
-      /* the number won't come: recognise the card by its picture, helped by the name if it was read */
-      const nt = Date.now() - nameAt < 3000 ? nameText : "";
+    const usePic = english && ArtIdx.ready;
+    if (english && !w && wFailed && ArtIdx.failed) { hint.textContent = "The card reader couldn't load. Check your connection, or tap Scan now and search instead."; return; }
+    /* the picture needs only a small copy of the card (laying a big one flat every look would cost more than the match);
+       the full-size copy is cut when the reader is free, and for the photo that's saved */
+    const readerFree = !!w && !job;
+    const small = usePic ? scanCrop(video, box, frame, ART_ROWS) : null;
+    const card = readerFree || !usePic ? scanCrop(video, box, frame) : small;
+    if (!card) { await pause(200); continue; }
+    const big = () => scanCrop(video, box, frame) || card;
+    const now = Date.now();
+
+    /* 1. the picture, on every look */
+    if (usePic && small) {
+      const nt = now - nameAt < 3000 ? nameText : "";
       /* if the outline gave a poor match, try the plain frame too (the outline may have caught an inner edge) */
-      const alt = () => { if (!Scan.quad) return null; const q = Scan.quad; Scan.quad = null; try { return scanCrop(video, box, frame); } catch (e) { return null; } finally { Scan.quad = q; } };
-      const m = artMatchBest([card, alt], nt);
-      if (Scan.skipIdx >= 0 && m.q && ArtIdx.has[Scan.skipIdx] && artDist(Scan.skipIdx, m.q) <= Math.min(ART_NAMED, m.d + ART_SAME)) {
+      const alt = () => { if (!Scan.quad) return null; const q = Scan.quad; Scan.quad = null; try { return scanCrop(video, box, frame, ART_ROWS); } catch (e) { return null; } finally { Scan.quad = q; } };
+      let m = null; try { m = artMatchBest([small, alt], nt); } catch (e) { m = null; }
+      if (m && Scan.skipIdx >= 0 && m.q && ArtIdx.has[Scan.skipIdx] && artDist(Scan.skipIdx, m.q) <= Math.min(ART_NAMED, m.d + ART_SAME)) {
         /* still the card that was just added */
-        Scan.skipSeen = Date.now(); lastArt = ""; started = Date.now();
-      } else if (m.sure && m.cands.length) {
-        if (m.key === lastArt) return artFound(run, m.cv, m);
-        lastArt = m.key; box.classList.add("seen"); hint.textContent = `Found ${m.cands[0].name} by its picture… hold still`;
-      } else lastArt = "";
+        Scan.skipSeen = now; artKey = ""; artRun = 0; pend = null; started = now;
+      } else if (m && m.sure && m.cands.length) {
+        artRun = m.key === artKey ? artRun + 1 : 1; artKey = m.key;
+        Scan.skipKey = ""; Scan.skipIdx = -1;
+        if (artRun >= artLooks(m)) {
+          if (m.groupLen <= 1) return artFound(run, big(), m);
+          /* reprints share this picture: the number says which printing it is */
+          if (!pend || pend.m.key !== m.key) pend = { m, at: now };
+          const pick = read && now - read.at < 2500 ? artByNumber(m, read.r) : null;
+          if (pick) return scanFound(run, big(), read.text, read.r, w, pick);
+          if (now - pend.at > (w ? 2000 : 0)) return artFound(run, big(), m);
+          hint.textContent = `Found ${m.cands[0].name}. Reading the number to tell its printings apart…`;
+        } else { box.classList.add("seen"); hint.textContent = `Found ${m.cands[0].name}… hold still`; }
+      } else { artKey = ""; artRun = 0; if (pend && now - pend.at > 2000) pend = null; }
+    }
+
+    /* 2. the text reader: start a look whenever it's free */
+    if (readerFree) {
+      /* no number for a while: every other look reads the name line instead, which helps the picture */
+      const nameTurn = usePic && !last && !pend && now - lastNum > 1500 && ++tick % 2 === 0;
+      const strip = nameTurn ? scanStrip(card, 0.02, 0.13, 1) : (Scan.alt = !Scan.alt, firstStrip(card, Scan.alt));
+      const j = job = { card, kind: nameTurn ? "name" : "num", text: "", done: false };
+      j.p = w.recognize(strip).then(x => { j.text = (x && x.data && x.data.text) || ""; }, () => {}).then(() => { j.done = true; });
+    }
+    /* with no picture to match meanwhile, wait for the reading */
+    if (job && !usePic) await job.p;
+    if (run !== Scan.run) return;
+
+    /* 3. a finished reading */
+    if (job && job.done) {
+      const j = job; job = null;
+      if (j.kind === "name") { nameText = j.text; nameAt = Date.now(); }
+      else {
+        const r = matchOCR(j.text);
+        if (r.number && r.cands.length && stillAdded(r)) {
+          /* the card that was just added is still in the frame: wait for the next one */
+          Scan.skipSeen = Date.now(); last = ""; artKey = ""; artRun = 0; started = lastNum = Date.now(); box.classList.remove("seen");
+        } else if (r.number && r.cands.length) {
+          const key = scanKey(r.number);
+          Scan.skipKey = ""; Scan.skipIdx = -1; lastNum = Date.now();
+          read = { r, at: lastNum, text: j.text };
+          if (pend) { const pick = artByNumber(pend.m, r); if (pick) return scanFound(run, j.card, j.text, r, w, pick); }
+          /* one reading is enough when the picture backs up one of the cards with this number */
+          let ok = null; if (usePic) try { ok = artConfirm(r.cands, artPrints(j.card)); } catch (e) {}
+          if (ok) return scanFound(run, j.card, j.text, r, w, ok);
+          if (key === last) return scanFound(run, j.card, j.text, r, w);
+          last = key; box.classList.add("seen"); hint.textContent = `Reading ${r.number}… hold still`;
+        } else if (!last || !isAsia()) {
+          /* (Asian cards alternate two readings of the small number, so one missed reading doesn't clear the last one) */
+          if (last && !artKey) hint.textContent = warned ? hint.textContent : guide;
+          last = ""; if (!artKey) box.classList.remove("seen");
+        }
+      }
     }
     if (skipping() && Date.now() - Scan.skipSeen > 2500) { Scan.skipKey = ""; Scan.skipIdx = -1; started = Date.now(); }
     if (!warned && !skipping() && Date.now() - started > 12000) { warned = true; hint.textContent = "Can't read this card yet. Try more light, hold the card flat, or tap Scan now to pick from the closest matches."; }
-    await pause(120);
+    /* the picture check is quick, so look again soon; the reader keeps its own pace */
+    await pause(usePic ? 40 : 120);
   }
+}
+/* add a sure match straight away when Quick add is on (the row of scanned cards is there to fix it) */
+function quickAdd(unique) {
+  if (!ScanPrefs.quick || !unique || !add.chosen) return;
+  const btn = $("#saveCard"); if (btn) saveAdd(add.chosen, btn);
 }
 /* found by its picture (and name): show the closest cards, reprints with the same picture first */
 async function artFound(run, card, m) {
@@ -2215,13 +2312,22 @@ async function artFound(run, card, m) {
   add.ocr = { number: "", live: true, key: "", by: "art", sure: m.sure, same: m.groupLen };
   add.cands = m.cands; add.chosen = m.cands[0] || null; add.searchQ = "";
   add.step = "review"; renderAdd();
+  quickAdd(m.sure && m.groupLen <= 1);
 }
-async function scanFound(run, card, stripText, r, w) {
+/* found by its number. `pick` ({ cands, unique }) is set when the picture already chose among the cards with that number */
+async function scanFound(run, card, stripText, r, w, pick) {
   $("#scanHint").textContent = `Read ${r.number}. Finding the card…`;
-  let topText = "";
-  try { topText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || ""; } catch (e) {}
-  if (run !== Scan.run) return;
-  const both = matchOCR(topText + "\n" + stripText);
+  let cands = r.cands, unique = r.cands.length === 1;
+  if (pick) { cands = pick.cands; unique = pick.unique; }
+  else if (r.cands.length > 1 && w) {
+    /* several cards have this number: the name line helps pick (not needed when the number points to one card) */
+    let topText = "";
+    try { topText = ((await w.recognize(scanStrip(card, 0.02, 0.13, 1))).data.text) || ""; } catch (e) {}
+    if (run !== Scan.run) return;
+    const both = matchOCR(topText + "\n" + stripText);
+    if (both.cands.length) cands = both.cands;
+    if (!isAsia() && ArtIdx.ready) try { cands = artSort(cands, artPrints(card)); } catch (e) {}
+  }
   const blob = await canvasBlob(card);
   if (run !== Scan.run) return;
   Scan.run++; clearTimeout(Scan.idleTimer); Scan.idleTimer = setTimeout(stopScan, 60000);
@@ -2229,10 +2335,10 @@ async function scanFound(run, card, stripText, r, w) {
   if (add.url) URL.revokeObjectURL(add.url);
   add.photoBlob = blob; add.blob = blob; add.url = URL.createObjectURL(blob);
   add.ocr = { number: r.number, live: true, key: scanKey(r.number) };
-  add.cands = both.cands.length ? both.cands : r.cands;
-  if (!isAsia() && ArtIdx.ready) try { add.cands = artSort(add.cands, artPrints(card)); } catch (e) {}
+  add.cands = cands;
   add.chosen = add.cands[0] || null;
   add.step = "review"; renderAdd();
+  quickAdd(unique);
 }
 async function readByOCR(blob, onStatus) {
   const w = await ocrWorker(onStatus);
@@ -2830,6 +2936,7 @@ function renderAdd() {
       <div class="field"><label for="langSel">Card language</label><select id="langSel">${LANGS.filter(x => x[0] !== "other").map(([k, l]) => `<option value="${k}" ${k === scanLang() ? "selected" : ""}>${l}</option>`).join("")}</select><p class="src" id="langNote" style="margin:4px 0 0"></p></div>
       ${addToField()}
       <div class="scan-ctl">
+        <label class="inline-check"><input type="checkbox" id="scanQuick" ${ScanPrefs.quick ? "checked" : ""}> Quick add: add sure matches without stopping (tap a card in the row above to fix it)</label>
         <label class="inline-check"><input type="checkbox" id="scanAuto" ${autoFrameOn() ? "checked" : ""}> Find the card and fit the frame to it</label>
         <label>Frame size <input type="range" id="scanSize" min="30" max="100" step="1" value="${Math.round(ScanPrefs.size)}"></label>
         <label id="scanZoomRow" hidden>Camera zoom <input type="range" id="scanZoom"></label>
@@ -2843,6 +2950,7 @@ function renderAdd() {
       </div>`;
     placeFrame(); scanPointer($("#scanBox")); wireLang(b); wireAddTo(b); wireStrip(); renderStrip();
     $("#scanSize").addEventListener("input", e => { ScanPrefs.size = Number(e.target.value); placeFrame(); Scan.userMoved = Date.now(); });
+    $("#scanQuick").addEventListener("change", e => { ScanPrefs.quick = e.target.checked; saveScanPrefs(); });
     $("#scanAuto").addEventListener("change", e => { ScanPrefs.auto = e.target.checked; saveScanPrefs(); if (!ScanPrefs.auto) $("#scanBox").classList.remove("found"); });
     $("#scanSize").addEventListener("change", saveScanPrefs);
     $("#scanReset").addEventListener("click", () => {
