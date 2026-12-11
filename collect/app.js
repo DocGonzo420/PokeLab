@@ -54,21 +54,12 @@ function catImage(c, large) {
 
 /* ---------- Poke Lab's collection (read only) ---------- */
 let OWNED = new Map(), labCount = 0;
-async function readPokeLab() {
-  if (!window.indexedDB) return null;
-  if (indexedDB.databases) { try { const dbs = await indexedDB.databases(); if (!dbs.some(d => d.name === "poke-lab")) return null; } catch (e) {} }
-  const db = await new Promise((res, rej) => { const r = indexedDB.open("poke-lab"); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); r.onupgradeneeded = () => { r.transaction.abort(); }; });
-  try {
-    if (!db.objectStoreNames.contains("cards")) return null;
-    return await new Promise((res, rej) => { const q = db.transaction("cards").objectStore("cards").getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => rej(q.error); });
-  } finally { db.close(); }
-}
 function labValue(r) {
   const p = r.price; if (!p || p.ref || !p.usd) return null;
   for (const k of [r.finish, "holofoil", "normal", "reverseHolofoil", ...Object.keys(p.usd)]) { const v = k && p.usd[k]; if (v && v.market > 0) return v.market; }
   return null;
 }
-const labReady = readPokeLab().then(list => {
+const labReady = K.readLab().then(list => {
   if (!list) return;
   for (const r of list) {
     if (r.lang || !r.cardId) continue; // English catalogue cards only
@@ -160,7 +151,8 @@ async function fetchPrices(cards, force, onStep) {
 
 /* ---------- views ---------- */
 let view = { name: "home" };
-let ui = { show: "all", sort: "number", newKind: "pokemon", q: "" };
+let ui = { show: "all", sort: "number", newKind: "pokemon", q: "", look: "" };
+try { ui.look = localStorage.getItem("pokelab-collect-look") || "list"; } catch (e) { ui.look = "list"; }
 function route() {
   const h = location.hash.slice(1);
   if (!coll(h.slice(2))) reloadState();
@@ -294,6 +286,7 @@ function renderColl(app) {
     </div>
     <div class="bar" role="img" aria-label="${t.pct}% complete"><i style="width:${t.pct}%"></i></div>
     <div class="row" style="margin-top:10px">${K.isBinder(c) ? `<a class="btn" href="#b=${esc(c.id)}">Binder pages</a>` : ""}${t.need ? `<a class="btn primary" href="#s=${esc(c.id)}">Shopping list · ${t.need} card${t.need === 1 ? "" : "s"}</a>` : ""}${shown.length ? `<button class="btn" type="button" id="toBinder">Add to a binder</button>` : ""}</div>
+    <div class="row" style="margin-top:8px">${c.kind === "artist" ? `<a class="btn small" href="../art/#a=${encodeURIComponent(c.key)}">See their art in the gallery</a>` : ""}${list.length ? `<a class="btn small" href="../art/#like=${encodeURIComponent(c.id)}">Find more like this</a>` : ""}</div>
     <p class="note">${t.pct}% complete.${t.missingUnpriced ? ` ${t.missingUnpriced} card${t.missingUnpriced === 1 ? " has" : "s have"} no price yet and ${t.missingUnpriced === 1 ? "isn't" : "aren't"} in the cost.` : ""} All ${t.total} at market: ${money(t.full)}.</p>
   </div>
   <div class="panel">
@@ -302,6 +295,7 @@ function renderColl(app) {
       <div class="field"><label for="fSort">Sort</label><select id="fSort"><option value="number">${c.kind === "list" ? "As picked" : "Set and number"}</option><option value="new">Newest first</option><option value="high">Highest price</option><option value="low">Lowest price</option><option value="name">Name</option></select></div>
       <div class="field"><span>&nbsp;</span><button class="btn" type="button" id="more">More</button></div>
     </div>
+    <div class="seg" role="group" aria-label="Show cards as" style="margin-top:8px"><button type="button" data-look="list" aria-pressed="${ui.look !== "pics"}">List</button><button type="button" data-look="pics" aria-pressed="${ui.look === "pics"}">Pictures</button></div>
     <details style="margin-top:8px" ${c.series || c.rarity || c.secrets === false || hiddenN ? "open" : ""}><summary class="small" style="cursor:pointer;min-height:32px;font-weight:600">Narrow this collection</summary>
       <div class="grid3" style="margin-top:6px">
         ${seriesList.length > 1 ? `<div class="field"><label for="fSeries">Era</label><select id="fSeries"><option value="">All eras</option>${seriesList.map(s => `<option ${s === c.series ? "selected" : ""}>${esc(s)}</option>`).join("")}</select></div>` : ""}
@@ -314,9 +308,10 @@ function renderColl(app) {
     </details>
   </div>
   <div class="row" style="justify-content:space-between"><span class="small muted" id="pnote">${esc(refreshNote || (newest ? "Prices from TCGplayer via TCGdex, updated " + dayOf(newest) + "." : ""))}</span><button class="btn small" type="button" id="refresh">Refresh prices</button></div>
-  <div class="list" id="cards">${shown.length ? shown.map(rowHTML).join("") : `<div class="empty">${ui.show === "need" ? "Nothing left to get. Nice." : ui.show === "have" ? "No cards ticked yet." : "No cards fit. Try widening the filters above."}</div>`}</div>`;
+  <div class="${ui.look === "pics" && shown.length ? "pics" : "list"}" id="cards">${shown.length ? shown.map(ui.look === "pics" ? picHTML : rowHTML).join("") : `<div class="empty">${ui.show === "need" ? "Nothing left to get. Nice." : ui.show === "have" ? "No cards ticked yet." : "No cards fit. Try widening the filters above."}</div>`}</div>`;
   $("#fShow").value = ui.show; $("#fSort").value = ui.sort;
   $("#fShow").addEventListener("change", e => { ui.show = e.target.value; renderColl(app); });
+  app.querySelectorAll("[data-look]").forEach(b => b.addEventListener("click", () => { ui.look = b.dataset.look; try { localStorage.setItem("pokelab-collect-look", ui.look); } catch (e) {} const y = scrollY; renderColl(app); scrollTo(0, y); }));
   $("#fSort").addEventListener("change", e => { ui.sort = e.target.value; renderColl(app); });
   const fs = $("#fSeries"); if (fs) fs.addEventListener("change", e => { c.series = e.target.value; save(); renderColl(app); });
   const fr = $("#fRar"); if (fr) fr.addEventListener("change", e => { c.rarity = e.target.value; save(); renderColl(app); });
@@ -333,6 +328,11 @@ function renderColl(app) {
     const keepY = scrollY; renderColl(app); scrollTo(0, keepY);
   });
   $("#cards").addEventListener("click", e => { const b = e.target.closest("[data-open]"); if (b) cardSheet(c, b.dataset.open); });
+}
+/* the picture view: the card art large, faded with its price until you have it */
+function picHTML(r) {
+  const c = r.c, v = r.value != null ? r.value : r.labValue;
+  return `<button type="button" class="pic${r.have ? " have" : " miss"}" data-open="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}${r.have ? ", have it" : ", still needed, " + money(v)}"><img src="${esc(catImage(c, false))}" alt="" loading="lazy">${r.have ? `<span class="ok" aria-hidden="true">✓</span>` : `<span class="pp">${money(v)}</span>`}</button>`;
 }
 function rowHTML(r) {
   const c = r.c, v = r.value != null ? r.value : r.labValue;

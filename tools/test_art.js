@@ -108,4 +108,14 @@ t("a picked list becomes a Collections checklist", () => {
   const hidden = K.scoped(cat, { ...coll, hidden: { [cat.list[3].id]: 1 } }); assert.strictEqual(hidden.length, 2);
   const rows = K.rows(cat, { ...coll, checked: { [cat.list[10].id]: 1 } }, {}); assert.strictEqual(K.totals(rows).have, 1);
 });
+t("find more like this: shared themes, then illustrators", () => {
+  const q = AC.likeQuery(A, night.slice(0, 12));
+  assert.ok(q.themes.includes("night"), "night sky cards point to the night theme");
+  assert.ok(!q.themes.some(id => A.themeById.get(id).g === "pokemon"), "no Pokémon themes");
+  assert.strictEqual(AC.likeQuery(A, []).themes.length, 0);
+  const a = A.cat.artists.find(x => (x.cards || []).length >= 6) || { cards: [], key: "" };
+  const mixed = a.cards.slice(0, 6).filter(i => !blue.includes(i) && !night.includes(i));
+  if (mixed.length >= 3) { const q2 = AC.likeQuery(A, mixed); assert.ok(q2.themes.length || q2.artists.includes(a.key)); }
+  const r = AC.rankIdea(A, q, {}); assert.ok(r.pool.length > 0);
+});
 console.log(process.exitCode ? "art: some checks failed" : `art: all ${ok} checks passed`);

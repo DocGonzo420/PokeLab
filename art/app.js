@@ -23,6 +23,17 @@ let FX = 0; try { const o = JSON.parse(localStorage.getItem("pokelab-fx") || "nu
 const live = c => { const p = LIVE[c.id]; if (!p || p.none || Date.now() - (p.at || 0) > 3 * 864e5) return null; const r = K.pickPrice(p, "", FX); return r ? r.v : null; };
 const price = c => A_.priceOf(c, live);
 
+/* the cards you have: logged in Poke Lab on this browser, or ticked in any of your collections */
+let LAB = null, HAVE = new Map();
+const readColls = () => { try { const s = JSON.parse(localStorage.getItem(CKEY) || "null"); return s && s.v === 1 ? s : null; } catch (e) { return null; } };
+const writeColls = S => { try { localStorage.setItem(CKEY, JSON.stringify(S)); return true; } catch (e) { toast("Couldn't save on this phone (storage full?)"); return false; } };
+function computeHave() { const S = readColls(); HAVE = K.haveMap(LAB, S ? S.colls : []); }
+const labReady = K.readLab().then(list => {
+  LAB = new Map();
+  for (const r of list || []) { if (r.lang || !r.cardId) continue; const ex = LAB.get(r.cardId) || { qty: 0 }; ex.qty += Math.max(1, r.qty || 1); LAB.set(r.cardId, ex); }
+}).catch(() => {});
+const haveIt = id => HAVE.has(id);
+
 function toast(msg) { const t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); t.textContent = msg; document.body.appendChild(t); setTimeout(() => t.remove(), 2600); }
 function sheet(html) { $("#sheet").innerHTML = `<div class="sheet" data-close-bg><div role="dialog" aria-modal="true">${html}</div></div>`; const f = $("#sheet [role=dialog] button, #sheet [role=dialog] a"); if (f) f.focus(); }
 function closeSheet() { $("#sheet").innerHTML = ""; }
@@ -87,6 +98,7 @@ let view = { name: "artists" };
 function route() {
   const h = decodeURIComponent(location.hash.slice(1));
   const [k, v] = h.includes("=") ? [h.slice(0, h.indexOf("=")), h.slice(h.indexOf("=") + 1)] : [h, ""];
+  if (k === "like") { view = { name: "ideas" }; render(); scrollTo(0, 0); likeIdeas(v); return; }
   if (k === "a") view = { name: "artist", key: v };
   else if (k === "t") view = { name: "theme", id: v };
   else if (k === "i") view = { name: "idea", n: Number(v) };
@@ -110,7 +122,7 @@ function render() {
   const fn = { artists: renderArtists, artist: renderArtist, themes: renderThemes, theme: renderTheme, browse: renderBrowse, ideas: renderIdeas, idea: renderIdea, picks: renderPicks }[view.name];
   fn(app); drawTray();
 }
-const tileHTML = c => `<button type="button" class="tile${picked(c.id) ? " picked" : ""}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}"><img src="${esc(img(c))}" alt="" loading="lazy"><span class="p">${money(price(c))}</span><b>${esc(c.name)}</b><span>${esc(c.setName)}</span></button>`;
+const tileHTML = c => `<button type="button" class="tile${picked(c.id) ? " picked" : ""}${haveIt(c.id) ? " own" : ""}" data-card="${esc(c.id)}" aria-label="${esc(c.name)}, ${esc(c.setName)} ${esc(c.number)}${haveIt(c.id) ? ", you have it" : ""}"><img src="${esc(img(c))}" alt="" loading="lazy">${haveIt(c.id) ? `<i class="own" aria-hidden="true">✓</i>` : ""}<span class="p">${money(price(c))}</span><b>${esc(c.name)}</b><span>${esc(c.setName)}</span></button>`;
 function wireTiles(root) { root.querySelectorAll("[data-card]").forEach(b => b.addEventListener("click", () => cardSheet(b.dataset.card))); }
 const thumbs = (cards, n) => Array.from({ length: n }, (_, k) => cards[k] ? `<img src="${esc(img(cards[k]))}" alt="" loading="lazy">` : `<span class="ph"></span>`).join("");
 const kindSeg = (cur, id) => `<div class="seg" role="group" aria-label="Which cards" id="${id}">${Object.entries(A_.KINDS).map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${cur === k}">${l}</button>`).join("")}</div>`;
@@ -378,7 +390,17 @@ async function clipPhoto(btn) {
     return true;
   } catch (e) { btn.disabled = false; btn.textContent = "Download and match"; toast("Couldn't load the picture model on this phone. Colour matching still works."); return false; }
 }
-async function make(q) {
+/* Find more like this, from a collection on the Collections page: ideas from the themes it shares, leaving out its own cards */
+function likeIdeas(collId) {
+  const S = readColls(), c = S && S.colls.find(x => x.id === collId);
+  const out = $("#out"); if (!out) return;
+  if (!c) { out.innerHTML = `<div class="empty">That collection isn't on this browser any more.</div>`; return; }
+  const own = K.scoped(A.cat, c).map(x => x.i).filter(i => i != null);
+  const q = A_.likeQuery(A, own, { skipArtist: c.kind === "artist" ? c.key : "" });
+  if (!q.themes.length && !q.artists.length) { lastIdeas = null; out.innerHTML = `<div class="empty">${esc(c.name)} is too mixed to find a pattern in. Try describing what you like about it above.</div>`; return; }
+  make(q, { exclude: new Set(own), title: "More like " + c.name, about: "More like your collection “" + c.name + "”" });
+}
+async function make(q, opt = {}) {
   const out = $("#out"); if (!out) return;
   out.innerHTML = `<div class="panel muted">Thinking up ideas…</div>`;
   const text = q ? "" : ($("#iq").value || "").trim();
@@ -391,8 +413,9 @@ async function make(q) {
   if (haveVec && q.words.length) { let v = null; for (const w of q.words) v = A_.addVec(v, VOCAB.vec(w)); sims = A_.sims(EMB, v); }
   if (photo && photo.clip) { if (!sims) sims = photo.clip; else { const m = new Map(); for (const [i, z] of sims) m.set(i, (z + (photo.clip.get(i) || 0)) / 1.4); sims = m; } }
   const ranked = A_.rankIdea(A, q, { sims, photoPal: photo ? photo.pal : null });
+  if (opt.exclude) ranked.pool = ranked.pool.filter(c => !opt.exclude.has(c.i));
   const list = A_.ideas(A, q, ranked, live);
-  lastIdeas = { q, list, title: A_.titleFor(A, q) + (photo ? (q.text || q.themes.length ? " · from your photo" : "From your photo") : "") };
+  lastIdeas = { q, list, about: opt.about || "", title: opt.title || (A_.titleFor(A, q) + (photo ? (q.text || q.themes.length ? " · from your photo" : "From your photo") : "")) };
   drawIdeas(lastIdeas);
 }
 function understood(q) {
@@ -414,7 +437,7 @@ function understood(q) {
 function drawIdeas(I) {
   const out = $("#out"); if (!out) return;
   const bits = understood(I.q);
-  out.innerHTML = `${bits.length || I.q.unknown.length ? `<div class="panel" style="padding:10px 12px"><div class="small muted" style="margin-bottom:6px">What I matched</div><div class="chips">${bits.join("")}${I.q.unknown.map(w => `<span class="c off" title="Not something the gallery can match yet">${esc(w)}?</span>`).join("")}</div>
+  out.innerHTML = `${I.about ? `<h2 style="margin:4px 0 8px">${esc(I.title)}</h2><p class="small muted" style="margin:-4px 0 10px">Cards that share its look, leaving out the ones already in it.</p>` : ""}${bits.length || I.q.unknown.length ? `<div class="panel" style="padding:10px 12px"><div class="small muted" style="margin-bottom:6px">What I matched</div><div class="chips">${bits.join("")}${I.q.unknown.map(w => `<span class="c off" title="Not something the gallery can match yet">${esc(w)}?</span>`).join("")}</div>
     ${I.q.unknown.length ? `<p class="note">Words with a question mark aren't ones the gallery can match yet${MODEL ? "" : ", so they were left out"}.</p>` : ""}</div>` : ""}
   ${I.list.length ? I.list.map((x, n) => {
     const cards = x.ids.map(i => A.cat.list[i]);
@@ -424,7 +447,7 @@ function drawIdeas(I) {
       <div class="row"><button class="btn primary" type="button" data-start="${n}">Start collection</button><button class="btn" type="button" data-shop="${n}">Shopping list</button><a class="btn ghost" href="#i=${n}">See all</a></div></div>`;
   }).join("") : `<div class="empty">Nothing matched all of that. Try fewer words, or drop the budget.</div>`}
   ${I.list.length && (I.q.themes.length || I.q.words.length || photo) ? approxNote : ""}`;
-  const go = (n, then) => { const x = I.list[n]; startCollection(I.title + (I.list.length > 1 ? " · " + x.title.toLowerCase() : ""), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Lab", x.ids.map(i => A.cat.list[i]), then); };
+  const go = (n, then) => { const x = I.list[n]; startCollection(I.title + (I.list.length > 1 ? " · " + x.title.toLowerCase() : ""), I.q.text ? `Idea: “${I.q.text}”` : I.about || "From the Collection Lab", x.ids.map(i => A.cat.list[i]), then); };
   out.querySelectorAll("[data-start]").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.start), "")));
   out.querySelectorAll("[data-shop]").forEach(b => b.addEventListener("click", () => go(Number(b.dataset.shop), "shop")));
 }
@@ -442,7 +465,7 @@ function renderIdea(app) {
   </div>
   <div class="grid">${cards.map(tileHTML).join("")}</div>`;
   wireTiles(app);
-  const go = then => startCollection(I.title + " · " + x.title.toLowerCase(), I.q.text ? `Idea: “${I.q.text}”` : "From the Collection Lab", cards, then);
+  const go = then => startCollection(I.title + " · " + x.title.toLowerCase(), I.q.text ? `Idea: “${I.q.text}”` : I.about || "From the Collection Lab", cards, then);
   $("#start").addEventListener("click", () => go("")); $("#shop").addEventListener("click", () => go("shop"));
 }
 
@@ -456,7 +479,7 @@ function renderPicks(app) {
     <h2>My picks</h2>
     <div class="nums"><div class="big"><span>Cost</span><b>${cost(t)}</b></div><div><span>Cards</span><b>${t.n}</b></div><div><span>Unpriced</span><b>${t.unpriced}</b></div></div>
     ${cards.length ? `<div class="field" style="margin-top:10px"><label for="pName">Collection name</label><input type="text" id="pName" value="My picks"></div>
-    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="start">Start this collection</button><button class="btn" type="button" id="shop">Shopping list</button><button class="btn ghost" type="button" id="clear">Clear picks</button></div>` : ""}
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="start">Start this collection</button><button class="btn" type="button" id="shop">Shopping list</button><button class="btn" type="button" id="pAdd">Add to a collection</button><button class="btn ghost" type="button" id="clear">Clear picks</button></div>` : ""}
     <p class="note">Add any card from its details with Add to my picks.</p>
   </div>
   <div class="grid">${cards.map(tileHTML).join("") || `<div class="empty">No picks yet. Open any card and press Add to my picks.</div>`}</div>`;
@@ -464,6 +487,7 @@ function renderPicks(app) {
   if (!cards.length) return;
   const go = then => { const n = ($("#pName").value || "").trim() || "My picks"; const ids = ST.picks.slice(); ST.picks = []; saveST(); startCollection(n, "Picked by hand in the Art Gallery", ids.map(id => A.cat.byId.get(id)).filter(Boolean), then); };
   $("#start").addEventListener("click", () => go("")); $("#shop").addEventListener("click", () => go("shop"));
+  $("#pAdd").addEventListener("click", () => collSheet(ST.picks.slice(), () => { ST.picks = []; saveST(); renderPicks(app); }));
   $("#clear").addEventListener("click", () => { const before = ST.picks.slice(); ST.picks = []; saveST(); renderPicks(app); undoToast("Cleared your picks", () => { ST.picks = before; saveST(); renderPicks(app); }); });
 }
 function undoToast(msg, undo) {
@@ -480,16 +504,21 @@ function cardSheet(id) {
   const ths = c.th.map(x => A.themeById.get(x.id)).filter(Boolean).filter(t => t.g !== "pokemon");
   const arts = K.splitCredits(c.artist).map(n => A.artistByKey.get(norm(n))).filter(Boolean);
   const inIdea = view.name === "idea" && lastIdeas && lastIdeas.list[view.n];
+  const S = readColls(), own = HAVE.get(id);
+  const inColls = S ? S.colls.filter(x => K.scoped(A.cat, x).some(y => y.id === id)) : [];
   sheet(`<div class="detail"><img src="${esc(img(c, true))}" alt="${esc(c.name)}">
     <div><h2>${esc(c.name)}</h2>
       <div class="small muted">${esc(c.setName)} · ${esc(num(c))}<br>${esc(c.rarity || "")}${c.series ? "<br>" + esc(c.series) + " · " + esc(String(c.released).slice(0, 4)) : ""}</div>
       ${arts.length ? `<div class="small" style="margin-top:4px">Illus. ${arts.map(a => `<a href="#a=${encodeURIComponent(a.key)}" data-close>${esc(a.name)}</a>`).join(", ")}</div>` : ""}
+      ${own ? `<div class="small" style="margin-top:6px"><span class="chip">✓ You have it${own.lab ? " in Poke Lab" + (own.qty > 1 ? " ×" + own.qty : "") : " (ticked in " + esc(own.coll) + ")"}</span></div>` : ""}
       <div style="font:800 32px/1.1 var(--f-d);margin-top:8px" id="cPrice">${money(v)}</div>
       <div class="small muted" id="cPriceNote">${v == null ? "No price yet" : isLive ? "TCGplayer market, checked in the last few days" : "TCGplayer market on " + esc(dayOf(A.priceBuilt))}</div>
       ${c.pal ? `<div class="pal" style="margin-top:8px" title="Main colours">${c.pal.map(p => `<i style="background:${A_.hex(p)};width:${Math.max(10, Math.round(p.w * 120))}px"></i>`).join("")}</div>` : ""}
     </div></div>
     ${ths.length ? `<div style="margin-top:12px"><div class="small muted" style="margin-bottom:6px">Themes this card is in</div><div class="chips">${ths.map(t => `<a href="#t=${encodeURIComponent(t.id)}" data-close>${esc(t.name)}</a>`).join("")}</div></div>` : ""}
+    ${inColls.length ? `<div style="margin-top:12px"><div class="small muted" style="margin-bottom:6px">In your collections</div><div class="chips">${inColls.map(x => `<a href="../collect/#${K.isBinder(x) ? "b=" : "c="}${encodeURIComponent(x.id)}">${esc(x.name)}</a>`).join("")}</div></div>` : ""}
     <div class="row" style="margin-top:12px">
+      <button class="btn small" type="button" id="cColl">Add to a collection</button>
       <button class="btn small${picked(id) ? "" : " primary"}" type="button" id="cPick">${picked(id) ? "Remove from my picks" : "Add to my picks"}</button>
       ${inIdea ? `<button class="btn small" type="button" id="cDrop">Leave out of this idea</button>` : ""}
       <a class="btn small" href="${esc(tcgSearch(c))}" target="_blank" rel="noopener">TCGplayer</a>
@@ -497,8 +526,31 @@ function cardSheet(id) {
       <button class="btn small" type="button" data-close>Close</button>
     </div>`);
   $("#cPick").addEventListener("click", () => { togglePick(id); closeSheet(); toast(picked(id) ? "Added to your picks" : "Removed from your picks"); const y = scrollY; render(); scrollTo(0, y); });
+  $("#cColl").addEventListener("click", () => collSheet([id]));
   const d = $("#cDrop"); if (d) d.addEventListener("click", () => { inIdea.drop = inIdea.drop || {}; inIdea.drop[id] = 1; closeSheet(); const y = scrollY; render(); scrollTo(0, y); });
   if (!isLive && c.tdx) livePrice(c);
+}
+/* put cards straight into one of your picked-cards collections or binders on the Collections page */
+function collSheet(ids, done) {
+  const S = readColls() || { v: 1, colls: [], fx: { rate: null, at: 0 } };
+  const targets = S.colls.filter(x => x.kind === "list");
+  const one = ids.length === 1 && A.cat.byId.get(ids[0]);
+  const what = one ? one.name : plural(ids.length, "card");
+  sheet(`<h2>Add ${esc(what)} to a collection</h2>
+    ${targets.length ? `<div class="list" style="gap:8px">${targets.map(x => `<button type="button" class="btn" data-to="${esc(x.id)}" style="justify-content:space-between;width:100%"><span>${esc(x.name)}</span><span class="small muted">${K.isBinder(x) ? "Binder · " : ""}${plural((x.ids || []).filter(Boolean).length, "card")}</span></button>`).join("")}</div>`
+      : `<p class="small muted">You have no picked-cards collections or binders yet.</p>`}
+    <p class="note">Collections made from a set, a Pokémon or an illustrator fill themselves, so only picked-cards collections and binders are listed.</p>
+    <div class="field" style="margin-top:10px"><label for="nName">Or start a new one</label><input type="text" id="nName" value="${esc(one ? one.name + " cards" : "My picks")}"></div>
+    <div class="row" style="margin-top:10px"><button class="btn primary" type="button" id="nGo">Start it</button><button class="btn" type="button" data-close>Cancel</button></div>`);
+  $("#sheet").querySelectorAll("[data-to]").forEach(b => b.addEventListener("click", () => {
+    const S2 = readColls() || S, c = S2.colls.find(x => x.id === b.dataset.to); if (!c) return;
+    const before = JSON.stringify(c), n = K.addToList(c, ids);
+    if (!writeColls(S2)) return;
+    closeSheet(); computeHave(); if (done) done(); else { const y = scrollY; render(); scrollTo(0, y); }
+    if (!n) { toast(`${one ? "It's" : "They're"} already in ${c.name}`); return; }
+    undoToast(`Added ${n === 1 && one ? one.name : plural(n, "card")} to ${c.name}`, () => { const S3 = readColls(); if (!S3) return; const k = S3.colls.findIndex(x => x.id === c.id); if (k >= 0) { S3.colls[k] = JSON.parse(before); writeColls(S3); } });
+  }));
+  $("#nGo").addEventListener("click", () => { const n = ($("#nName").value || "").trim() || "My picks"; if (done) done(); startCollection(n, "Picked in the Art Gallery", ids.map(i => A.cat.byId.get(i)).filter(Boolean), ""); });
 }
 /* one card's price from TCGdex when its details open, saved where the Collections page keeps prices */
 async function livePrice(c) {
@@ -519,6 +571,6 @@ async function livePrice(c) {
 
 /* ---------- start ---------- */
 render();
-ready.then(() => { route(); fresher.then(changed => { if (changed && !$("#sheet").innerHTML) { const y = scrollY; render(); scrollTo(0, y); } }); });
-addEventListener("pageshow", () => { try { LIVE = JSON.parse(localStorage.getItem(PKEY) || "null") || {}; } catch (e) {} });
+Promise.all([ready, labReady]).then(() => { computeHave(); route(); fresher.then(changed => { if (changed && !$("#sheet").innerHTML) { const y = scrollY; render(); scrollTo(0, y); } }); });
+addEventListener("pageshow", () => { try { LIVE = JSON.parse(localStorage.getItem(PKEY) || "null") || {}; } catch (e) {} if (A) { computeHave(); if (!$("#sheet").innerHTML) { const y = scrollY; render(); scrollTo(0, y); } } });
 }
