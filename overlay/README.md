@@ -14,6 +14,18 @@ Open https://github.com/DocGonzo420/PokeLab/releases/tag/live-app on your Androi
 4. **Card language.** Pick it in the app or with the language button on the price card. *Auto* reads English and Japanese cards. *Korean* cards print the Japanese set code and number, so they match the Japanese printing and show its price as a reference. *Chinese* reads Simplified Chinese cards (set codes like `CSV8C`, names with ML Kit's Chinese reader) and shows the English printing's price as a reference. Reference prices are grey and get no max bid.
 5. **Prices.** A GitHub Action (`.github/workflows/live-app.yml`) builds `pokeprices-v2.tsv.gz` (and `pokeprices.tsv.gz` for the first app version) twice a day and publishes it to the `price-data` release. The app downloads it once a day and keeps it in memory, so a lookup is instant and needs no internet during an auction.
 
+## Card show mode (camera)
+
+Tap **Open the card show camera** in the app. The same text reader and the same saved prices read cards through the phone's camera instead of the screen, so it works on a show floor with no signal.
+
+- Hold a card inside the card-shaped frame, filling it, so the collector number is sharp. For a slab, put its label in the frame; for sealed, the product name. The frame flashes green and the phone ticks on a new read.
+- Only the frame is read (plus a small margin), so cards beside it on a table aren't picked up. Tap the picture to focus; **Light** turns on the flash.
+- The panel shows the value, its sources, and Con Mode's numbers: your opening **offer** and the most you'd **pay** (75% and 85% by default, set on the setup screen), and what vendors usually pay in **cash** (60 to 70%) and **trade credit** (75 to 85%).
+- **NM** sets a raw card's condition (LP 85%, MP 70%, HP 50%, DMG 35% of near mint, like Con Mode).
+- **Hold** keeps the card on screen while you talk; **Scan** reads the next one. **Other matches** picks another printing, and the pick stays while that card is in view.
+- **Add to stack** keeps a running list with the market total, offer and max for the whole pile. It's saved on the phone until you clear it.
+- The language button works as on the overlay (Auto, EN, JP, KR, CN). Korean and Chinese reference prices get no offer numbers and are left out of stack totals.
+
 ## Price sources
 
 | Source | What | How |

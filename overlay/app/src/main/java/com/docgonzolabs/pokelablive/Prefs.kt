@@ -48,6 +48,19 @@ class Prefs(context: Context) {
         get() = (sp.getString("cardLang", "auto") ?: "auto").takeIf { it in LANGS } ?: "auto"
         set(v) = sp.edit().putString("cardLang", v).apply()
 
+    /** Card show camera: your opening offer and the most you'd pay, as % of the value (Con Mode's defaults). */
+    var showOfferPercent: Int
+        get() = sp.getInt("showOffer", 75)
+        set(v) = sp.edit().putInt("showOffer", v.coerceIn(10, 200)).apply()
+    var showMaxPercent: Int
+        get() = sp.getInt("showMax", 85)
+        set(v) = sp.edit().putInt("showMax", v.coerceIn(10, 200)).apply()
+
+    /** Card show camera: the stack you're pricing, as JSON, so it survives closing the app. */
+    var showStack: String
+        get() = sp.getString("showStack", "[]") ?: "[]"
+        set(v) = sp.edit().putString("showStack", v).apply()
+
     companion object {
         val LANGS = listOf("auto", "en", "jp", "kr", "cn")
         fun langLabel(l: String) = when (l) { "en" -> "EN"; "jp" -> "JP"; "kr" -> "KR"; "cn" -> "CN"; else -> "Auto" }
