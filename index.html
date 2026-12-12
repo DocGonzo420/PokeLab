@@ -4550,6 +4550,27 @@ async function cardPhotoBlob(card) {
     const r = await fetch(u); return r.ok ? await r.blob() : null;
   } catch (e) { return null; }
 }
+/* the Collections page's collections and binders and the Art Gallery's picks live in this browser's localStorage, next door */
+const COLLECT_KEY = "pokelab-collect-v1", ART_KEY = "pokelab-art-v1";
+const readLS = k => { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } };
+function collectForBackup() {
+  const S = readLS(COLLECT_KEY), A = readLS(ART_KEY);
+  const colls = S && S.v === 1 && Array.isArray(S.colls) ? S.colls : [];
+  const picks = A && Array.isArray(A.picks) ? A.picks.filter(x => typeof x === "string") : [];
+  return colls.length || picks.length ? { v: 1, colls, picks } : null;
+}
+/* adds the backup's collections and binders that aren't here yet (matched by id) and any picks; returns how many collections it added */
+function restoreCollect(x) {
+  if (!x || typeof x !== "object" || x.v !== 1) return 0;
+  let S = readLS(COLLECT_KEY); if (!S || S.v !== 1 || !Array.isArray(S.colls)) S = { v: 1, colls: [], fx: { rate: null, at: 0 } };
+  const have = new Set(S.colls.map(c => c && c.id));
+  const ok = c => c && typeof c === "object" && typeof c.id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(c.id) && ["pokemon", "set", "artist", "list"].includes(c.kind) && typeof c.name === "string" && !have.has(c.id);
+  const add = (Array.isArray(x.colls) ? x.colls : []).filter(ok).map(c => JSON.parse(JSON.stringify(c)));
+  if (add.length) { S.colls = S.colls.concat(add); localStorage.setItem(COLLECT_KEY, JSON.stringify(S)); }
+  const picks = Array.isArray(x.picks) ? x.picks.filter(p => typeof p === "string" && /^[A-Za-z0-9._-]{1,40}$/.test(p)) : [];
+  if (picks.length) { const A = readLS(ART_KEY) || {}; const cur = Array.isArray(A.picks) ? A.picks : []; A.picks = cur.concat(picks.filter(p => !cur.includes(p))); try { localStorage.setItem(ART_KEY, JSON.stringify(A)); } catch (e) {} }
+  return add.length;
+}
 async function makeBackup(onProgress) {
   const cards = Store.cards.map(c => JSON.parse(JSON.stringify(c))), photos = {};
   const withPhoto = cards.filter(c => c.photo).length;
@@ -4563,8 +4584,10 @@ async function makeBackup(onProgress) {
   }
   const decks = Store.decks.map(d => JSON.parse(JSON.stringify(d)));
   const colls = Store.colls.map(b => JSON.parse(JSON.stringify(b)));
+  const collect = collectForBackup();
   const data = { app: "poke-lab", kind: "backup", version: 1, savedAt: new Date().toISOString(), cards, decks, colls, photos };
-  return { blob: new Blob([JSON.stringify(data)], { type: "application/json" }), cards: cards.length, decks: decks.length, photos: saved, missing: withPhoto - saved };
+  if (collect) data.collect = collect;
+  return { blob: new Blob([JSON.stringify(data)], { type: "application/json" }), cards: cards.length, decks: decks.length, photos: saved, missing: withPhoto - saved, collections: collect ? collect.colls.length : 0 };
 }
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 async function restoreBackup(file) {
@@ -4578,7 +4601,9 @@ async function restoreBackup(file) {
   const decks = (Array.isArray(data.decks) ? data.decks : []).filter(d => d && typeof d === "object" && /^deck_[A-Za-z0-9]{1,64}$/.test(d.id || "") && Array.isArray(d.cards) && !haveDecks.has(d.id));
   const haveColls = new Set(Store.colls.map(b => b.id));
   const colls = (Array.isArray(data.colls) ? data.colls : []).filter(b => b && typeof b === "object" && /^coll_[A-Za-z0-9]{1,64}$/.test(b.id || "") && typeof b.name === "string" && b.name.trim() && !haveColls.has(b.id));
-  if (!fresh.length && !decks.length && !colls.length) { toast("Everything in that backup is already in your binder."); return; }
+  let collections = 0;
+  try { collections = restoreCollect(data.collect); } catch (e) { toast("The collections in that backup couldn't be saved on this phone (storage full?)"); }
+  if (!fresh.length && !decks.length && !colls.length) { toast(collections ? `Restored ${plural(collections, "collection")}. Everything else in that backup is already here.` : "Everything in that backup is already in your binder."); return; }
   const add = [];
   try {
     for (const b of colls) await Store.putColl({ id: b.id, name: b.name.trim().slice(0, 40), createdAt: Number(b.createdAt) || Date.now() });
@@ -4595,14 +4620,14 @@ async function restoreBackup(file) {
     for (const d of decks) await Store.putDeck(JSON.parse(JSON.stringify(d)));
     Notices.hide("restore");
     const unpriced = add.filter(c => !c.price); if (unpriced.length) priceNew(unpriced);
-    const parts = [fresh.length && plural(fresh.length, "card"), decks.length && plural(decks.length, "deck"), colls.length && plural(colls.length, "binder")].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1");
+    const parts = [fresh.length && plural(fresh.length, "card"), decks.length && plural(decks.length, "deck"), colls.length && plural(colls.length, "binder"), collections && plural(collections, "collection")].filter(Boolean).join(", ").replace(/, ([^,]*)$/, " and $1");
     toast(`Restored ${parts}` + (already ? `. ${plural(already, "card")} were already here.` : ""));
   } catch (e) {
     Notices.show("restore", `The restore stopped after ${plural(add.length, "card")}. Load the same file again to finish; cards already restored won't be added twice.`);
   }
 }
 $("#bkSave").addEventListener("click", async e => {
-  if (!Store.cards.length && !Store.decks.length && !Store.colls.length) { toast("Nothing to back up yet."); return; }
+  if (!Store.cards.length && !Store.decks.length && !Store.colls.length && !collectForBackup()) { toast("Nothing to back up yet."); return; }
   const btn = e.currentTarget, note = $("#bkNote"); btn.disabled = true; note.dataset.busy = "1";
   try {
     note.textContent = "Packing your cards…";
@@ -4610,7 +4635,7 @@ $("#bkSave").addEventListener("click", async e => {
     delete note.dataset.busy;
     if (await saveFile(r.blob, `poke-lab-backup-${today()}.json`)) {
       try { localStorage.setItem(BACKUP_KEY, JSON.stringify({ at: Date.now() })); } catch (x) {}
-      toast(`Saved ${plural(r.cards, "card")}${r.decks ? ", " + plural(r.decks, "deck") : ""} and ${plural(r.photos, "photo")} to a backup file`);
+      toast(`Saved ${plural(r.cards, "card")}${r.decks ? ", " + plural(r.decks, "deck") : ""}${r.collections ? ", " + plural(r.collections, "collection") : ""} and ${plural(r.photos, "photo")} to a backup file`);
     }
   } catch (x) { delete note.dataset.busy; toast("The backup couldn't be made."); }
   delete note.dataset.busy; btn.disabled = false; renderBackupNote();

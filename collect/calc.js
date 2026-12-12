@@ -216,6 +216,59 @@ function addToList(c, ids) {
   for (const id of ids) { if (c.hidden) delete c.hidden[id]; if (!have.has(id)) { c.ids.push(id); have.add(id); n++; } }
   return n;
 }
-const api = { norm, readLab, haveMap, addToList, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER, isBinder, tickedElsewhere, addToBinder, newBinder, moveInBinder, GRID_PRESETS, binderGrid, binderLayout, swapSlots, emptySlot, closeGaps, gapCount };
+/* ---------- share links: a whole collection or binder packed into the link itself (there's no server) ---------- */
+const ID_RE = /^[A-Za-z0-9._-]{1,40}$/;
+const KINDS = ["pokemon", "set", "artist", "list"];
+const str = (v, n) => typeof v === "string" ? v.replace(/[\u0000-\u001f]/g, " ").trim().slice(0, n) : "";
+function packShare(c, haveIds) {
+  const o = { v: 1, k: c.kind, n: c.name };
+  if (c.key) o.y = c.key;
+  if (c.about) o.a = c.about;
+  if (c.series) o.s = c.series;
+  if (c.rarity) o.r = c.rarity;
+  if (c.secrets === false) o.x = 0;
+  if (c.kind === "list") o.i = (c.ids || []).map(id => id || 0);
+  if (isBinder(c)) { const g = binderGrid(c); o.b = 1; o.g = [g.cols, g.rows, c.minPages || 0]; }
+  const hid = Object.keys(c.hidden || {}).filter(id => c.hidden[id]); if (hid.length) o.h = hid;
+  const fin = c.finish || {}; if (Object.keys(fin).length) o.f = fin;
+  if (haveIds && haveIds.length) o.o = haveIds;
+  return o;
+}
+/* checks everything in a link before it becomes a collection; returns null if it isn't one */
+function unpackShare(o, id) {
+  if (!o || typeof o !== "object" || o.v !== 1 || !KINDS.includes(o.k)) return null;
+  const ids = (a, gaps) => Array.isArray(a) ? a.slice(0, 5000).map(x => typeof x === "string" && ID_RE.test(x) ? x : gaps && (x === 0 || x === null) ? null : undefined).filter(x => x !== undefined) : [];
+  const c = { id, kind: o.k, key: str(o.y, 80), name: str(o.n, 80) || "Shared collection", about: str(o.a, 200), created: Date.now(), series: str(o.s, 60), rarity: str(o.r, 60), secrets: o.x !== 0, useLab: true, checked: {}, hidden: {}, finish: {} };
+  if (c.kind !== "list" && !c.key) return null;
+  if (c.kind === "list") c.ids = ids(o.i, !!o.b);
+  if (o.b === 1 && c.kind === "list") {
+    c.binder = true; trimEnd(c.ids);
+    const g = Array.isArray(o.g) ? o.g : [], n = (v, lo, hi, d) => Number.isInteger(v) && v >= lo && v <= hi ? v : d;
+    c.cols = n(g[0], 1, 6, 3); c.rows = n(g[1], 1, 6, 3); const mp = n(g[2], 0, 500, 0); if (mp) c.minPages = mp;
+  } else if (c.ids) c.ids = c.ids.filter(Boolean);
+  for (const h of ids(o.h)) c.hidden[h] = 1;
+  if (o.f && typeof o.f === "object" && !Array.isArray(o.f)) for (const [k, v] of Object.entries(o.f).slice(0, 5000)) if (ID_RE.test(k) && FIN_ORDER.includes(v)) c.finish[k] = v;
+  return { coll: c, have: ids(o.o) };
+}
+const b64u = bytes => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); };
+const unb64u = t => { const s = atob(t.replace(/-/g, "+").replace(/_/g, "/")); const a = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i); return a; };
+async function pipe(bytes, stream) { return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer()); }
+/* "z" + squeezed JSON where the browser can squeeze it, otherwise "j" + plain JSON; both in link-safe base64 */
+async function encodeShare(o) {
+  const raw = new TextEncoder().encode(JSON.stringify(o));
+  if (typeof CompressionStream === "function") { try { return "z" + b64u(await pipe(raw, new CompressionStream("deflate-raw"))); } catch (e) {} }
+  return "j" + b64u(raw);
+}
+async function decodeShare(t) {
+  try {
+    t = decodeURIComponent(String(t || "")).trim(); if (t.length > 200000) return null;
+    let bytes = unb64u(t.slice(1));
+    if (t[0] === "z") { if (typeof DecompressionStream !== "function") return null; bytes = await pipe(bytes, new DecompressionStream("deflate-raw")); }
+    else if (t[0] !== "j") return null;
+    if (bytes.length > 2e6) return null;
+    return JSON.parse(new TextDecoder().decode(bytes));
+  } catch (e) { return null; }
+}
+const api = { norm, readLab, packShare, unpackShare, encodeShare, decodeShare, haveMap, addToList, splitCredits, buildCatalog, searchPokemon, searchSets, searchArtists, members, scoped, isSecret, cmpNumber, pickPrice, has, rows, totals, money, wantList, finLabel, FIN_ORDER, isBinder, tickedElsewhere, addToBinder, newBinder, moveInBinder, GRID_PRESETS, binderGrid, binderLayout, swapSlots, emptySlot, closeGaps, gapCount };
 if (typeof module !== "undefined" && module.exports) module.exports = api; else root.CollCalc = api;
 })(typeof window !== "undefined" ? window : globalThis);
