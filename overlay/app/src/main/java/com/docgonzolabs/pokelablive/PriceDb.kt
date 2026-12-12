@@ -46,6 +46,9 @@ class Product(
 
     val bestMarket: Double get() = mainPrice?.market ?: mainPrice?.mid ?: 0.0
 
+    /** Which set this is in, for locking reads to one set: language and set name. */
+    val setKey: String get() = "$lang|$setName"
+
     companion object {
         fun baseName(n: String): String =
             n.replace(Regex("\\s*\\(.*?\\)"), "").replace(Regex("\\s*-\\s*[A-Z]{0,3}\\d+/.*$"), "").trim()
@@ -75,6 +78,27 @@ class PriceDb private constructor(
     /** Word to cards whose name has it, for a name-only read. */
     val byWord = HashMap<String, MutableList<Product>>()
     val sealed = ArrayList<Product>()
+
+    /** One set in the price file, for the set picker. */
+    class SetInfo(val key: String, val lang: String, val name: String, val abbr: String, val cards: Int, val order: Long)
+
+    /** Every set, newest first within each language (newer sets have higher product ids). */
+    val sets: List<SetInfo> by lazy {
+        class Acc(val p: Product) { var cards = 0; var order = Long.MIN_VALUE }
+        val m = LinkedHashMap<String, Acc>()
+        for (p in products) {
+            if (p.setName.isEmpty()) continue
+            val a = m.getOrPut(p.setKey) { Acc(p) }
+            if (!p.sealed) a.cards++
+            val o = if (p.isChinese) -p.id else p.id
+            if (o > a.order) a.order = o
+        }
+        val langOrder = mapOf("EN" to 0, "JP" to 1, "CN" to 2)
+        m.values.map { SetInfo(it.p.setKey, it.p.lang, it.p.setName, it.p.setAbbr, it.cards, it.order) }
+            .sortedWith(compareBy<SetInfo> { langOrder[it.lang] ?: 3 }.thenByDescending { it.order })
+    }
+
+    fun setInfo(key: String): SetInfo? = if (key.isEmpty()) null else sets.firstOrNull { it.key == key }
 
     // Simplified Chinese cards, kept apart so they only match in Chinese mode.
     val cnCount: Int

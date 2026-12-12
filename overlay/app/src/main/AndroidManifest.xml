@@ -34,6 +34,14 @@
             android:screenOrientation="portrait"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
 
+        <!-- Pick which set the cards are from. Also opened from the overlay, so it has its own task. -->
+        <activity
+            android:name=".SetPickerActivity"
+            android:exported="false"
+            android:taskAffinity="com.docgonzolabs.pokelablive.setpicker"
+            android:excludeFromRecents="true"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".OverlayService"
             android:exported="false"

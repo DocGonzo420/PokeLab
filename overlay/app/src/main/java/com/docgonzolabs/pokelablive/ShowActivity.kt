@@ -122,6 +122,9 @@ class ShowActivity : ComponentActivity() {
     private lateinit var pauseBtn: TextView
     private lateinit var torchBtn: TextView
     private lateinit var langBtn: TextView
+    private lateinit var setBtn: TextView
+    private var lastLock: String? = null
+    private var noticeUntil = 0L
     private lateinit var matchesBtn: TextView
     private lateinit var addBtn: TextView
     private lateinit var stackBtn: TextView
@@ -153,6 +156,47 @@ class ShowActivity : ComponentActivity() {
         })
     }
 
+    override fun onResume() {
+        super.onResume()
+        applySetLock()
+    }
+
+    /** After the set picker: update the buttons, and move the card on screen into the picked set. */
+    private fun applySetLock() {
+        val lock = prefs.setLock
+        val db = PriceDb.current
+        setBtn.text = Prefs.setLabel(lock, db)
+        styleSetBtn(lock.isNotEmpty())
+        langBtn.text = Prefs.langLabel(prefs.readLang)
+        val before = lastLock
+        lastLock = lock
+        if (before == null || before == lock) return
+        exec.execute { pending = null }
+        val setName = lock.substringAfter('|')
+        val m = shown
+        noticeUntil = SystemClock.uptimeMillis() + 4000
+        if (lock.isEmpty()) { setStatus("Matching cards from every set."); return }
+        if (m == null || db == null) { setStatus("Only matching cards from $setName."); return }
+        val p = Matcher.inSet(db, m.product, lock)
+        if (p == null) {
+            setStatus("${m.product.name} isn't in $setName. Hold the next card in the frame.")
+            return
+        }
+        if (p !== m.product) {
+            shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p, emptyList(), true,
+                m.grader, m.grade, p.number, m.korean)
+            pinned = emptySet()
+            expanded = false
+            render()
+        }
+        setStatus("Only matching cards from $setName.")
+    }
+
+    private fun styleSetBtn(on: Boolean) {
+        setBtn.background = rounded(if (on) 0xFFFFCB05.toInt() else 0x55000000, dp(16f).toFloat())
+        setBtn.setTextColor(if (on) 0xFF14181F.toInt() else Color.WHITE)
+    }
+
     override fun onDestroy() {
         ui.removeCallbacksAndMessages(null)
         try { provider?.unbindAll() } catch (_: Exception) {}
@@ -175,6 +219,7 @@ class ShowActivity : ComponentActivity() {
             db = PriceDb.current
             if (err != null && db == null) { setStatus(err); return }
         }
+        ui.post { if (::setBtn.isInitialized) setBtn.text = Prefs.setLabel(prefs.setLock, PriceDb.current) }
         db?.let {
             setStatus("Ready · ${String.format(Locale.US, "%,d", it.products.size)} cards from ${it.builtAt.take(10)} · works offline")
         }
@@ -241,12 +286,13 @@ class ShowActivity : ComponentActivity() {
             val scale = if (cut.width < 1000) min(2f, 1100f / cut.width) else 1f
             val input = if (scale > 1.05f) Bitmap.createScaledBitmap(cut, (cut.width * scale).toInt(), (cut.height * scale).toInt(), true) else cut
 
-            val lang = prefs.cardLang
+            val lang = prefs.readLang
+            val setLock = prefs.setLock
             val result = Tasks.await(textReader(lang).process(InputImage.fromBitmap(input, 0)), 3, TimeUnit.SECONDS)
             val lines = ArrayList<String>()
             for (b in result.textBlocks) for (l in b.lines) lines.add(l.text)
-            if (paused || lang != prefs.cardLang) return
-            val match = Matcher.match(db, lines, lang)
+            if (paused || lang != prefs.readLang || setLock != prefs.setLock) return
+            val match = Matcher.match(db, lines, lang, setLock)
             lastReadMs = SystemClock.uptimeMillis() - t0
             if (match == null) return
             val p = pending
@@ -387,6 +433,10 @@ class ShowActivity : ComponentActivity() {
 
     /** Auto → EN → JP → KR → CN → Auto. */
     private fun nextLang() {
+        if (prefs.setLock.isNotEmpty()) {
+            setStatus("The language follows the set you picked. Tap the set button and pick Any set to change it.")
+            return
+        }
         val l = Prefs.LANGS[(Prefs.LANGS.indexOf(prefs.cardLang) + 1) % Prefs.LANGS.size]
         prefs.cardLang = l
         langBtn.text = Prefs.langLabel(l)
@@ -404,7 +454,7 @@ class ShowActivity : ComponentActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            if (shown != null && !paused) {
+            if (shown != null && !paused && SystemClock.uptimeMillis() > noticeUntil) {
                 val age = (SystemClock.uptimeMillis() - shownAt) / 1000
                 status.text = "Seen ${if (age < 1) "now" else "${age}s ago"} · read in $lastReadMs ms · prices ${PriceDb.current?.builtAt?.take(10) ?: ""}"
             }
@@ -510,6 +560,8 @@ class ShowActivity : ComponentActivity() {
     }
 
     private fun topChip(label: String, onClick: () -> Unit) = chip(label, onClick).apply {
+        setPadding(dp(11f), dp(9f), dp(11f), dp(9f))
+        maxLines = 1
         background = rounded(0x55000000, dp(16f).toFloat())
     }
 
@@ -537,10 +589,11 @@ class ShowActivity : ComponentActivity() {
         val gap = { LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(6f) } }
         topBar.addView(topChip("✕") { finish() })
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        langBtn = topChip(Prefs.langLabel(prefs.cardLang)) { nextLang() }
+        setBtn = topChip(Prefs.setLabel(prefs.setLock, PriceDb.current)) { SetPickerActivity.open(this) }
+        langBtn = topChip(Prefs.langLabel(prefs.readLang)) { nextLang() }
         torchBtn = topChip("Light") { toggleTorch() }
         pauseBtn = topChip("Hold") { togglePause() }
-        topBar.addView(langBtn, gap()); topBar.addView(torchBtn, gap()); topBar.addView(pauseBtn, gap())
+        topBar.addView(setBtn, gap()); topBar.addView(langBtn, gap()); topBar.addView(torchBtn, gap()); topBar.addView(pauseBtn, gap())
         root.addView(topBar, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         // Bottom: the price panel.

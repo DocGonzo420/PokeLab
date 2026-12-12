@@ -61,7 +61,32 @@ class Prefs(context: Context) {
         get() = sp.getString("showStack", "[]") ?: "[]"
         set(v) = sp.edit().putString("showStack", v).apply()
 
+    /**
+     * A set you picked by hand ("" = any set): language and set name, as in [Product.setKey].
+     * Reads then only match cards from this set, in the camera and the overlay.
+     */
+    var setLock: String
+        get() = sp.getString("setLock", "") ?: ""
+        set(v) = sp.edit().putString("setLock", v).apply()
+
+    /** The language reads use: the picked set's language when a set is picked. */
+    val readLang: String get() = effectiveLang(cardLang, setLock)
+
     companion object {
+        /** A picked set decides the language; Korean stays Korean, since Korean cards match their Japanese printing. */
+        fun effectiveLang(lang: String, setLock: String): String = when (setLock.substringBefore('|', "")) {
+            "CN" -> "cn"
+            "JP" -> if (lang == "kr") "kr" else "jp"
+            "EN" -> "en"
+            else -> lang
+        }
+        /** Short name of a picked set for a button: its code, or the start of its name. */
+        fun setLabel(setLock: String, db: PriceDb?): String {
+            if (setLock.isEmpty()) return "Any set"
+            val info = db?.setInfo(setLock)
+            val name = setLock.substringAfter('|')
+            return info?.abbr?.takeIf { it.isNotBlank() }?.uppercase() ?: if (name.length > 16) name.take(15) + "…" else name
+        }
         val LANGS = listOf("auto", "en", "jp", "kr", "cn")
         fun langLabel(l: String) = when (l) { "en" -> "EN"; "jp" -> "JP"; "kr" -> "KR"; "cn" -> "CN"; else -> "Auto" }
         fun langName(l: String) = when (l) {

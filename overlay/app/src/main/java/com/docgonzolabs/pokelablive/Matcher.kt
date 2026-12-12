@@ -33,19 +33,25 @@ object Matcher {
      * [lang] is the card language picked in the app: auto (English and Japanese),
      * en, jp, kr (Korean cards, matched to their Japanese printing) or cn.
      */
-    fun match(db: PriceDb, lines: List<String>, lang: String = "auto"): Match? {
+    fun match(db: PriceDb, lines: List<String>, langPicked: String = "auto", setLock: String = ""): Match? {
         if (lines.isEmpty()) return null
+        // A picked set decides the language: a Chinese set reads Chinese, a Japanese set reads Japanese
+        // (Korean stays Korean, since Korean cards are matched to their Japanese printing).
+        val lang = Prefs.effectiveLang(langPicked, setLock)
         val text = lines.joinToString("\n")
         val up = text.uppercase()
         val words = Product.words(text).toHashSet()
         val upWords = words.map { it.uppercase() }.toHashSet()
         val japanese = lang == "jp" || lang == "kr" || "JAPANESE" in up || "JPN" in upWords
         val korean = lang == "kr"
-        val allow: (Product) -> Boolean = when (lang) {
+        val langAllow: (Product) -> Boolean = when (lang) {
             "en" -> { p -> p.lang == "EN" }
             "jp", "kr" -> { p -> p.lang == "JP" }
             else -> { p -> !p.isChinese }
         }
+        // A set you picked: only cards from that set can match.
+        val locked = setLock.isNotEmpty()
+        val allow: (Product) -> Boolean = if (locked) { p -> p.setKey == setLock } else langAllow
 
         // Is this a graded slab label?
         val gw = GRADE_WORD.find(up)
@@ -57,10 +63,13 @@ object Matcher {
         val slab = (grader != null && (grade != null || "CERT" in up)) || gw != null
         if (slab && grader == null) grader = "PSA"
 
-        if (lang == "cn") return chinese(db, text, up, slab, grader, grade)
+        if (lang == "cn") return chinese(db, text, up, slab, grader, grade, if (locked) { p -> p.setKey == setLock } else { _ -> true })
 
         // 1. A printed collector number like 120/084 or TG12/TG30.
-        val byNum = cardsFromNumbers(db, up).filter(allow)
+        var byNum = cardsFromNumbers(db, up).filter(allow)
+        var fullNumber = byNum.isNotEmpty()
+        // With a set picked, the number on its own is enough, even if its set total was misread.
+        if (byNum.isEmpty() && locked) { byNum = cardsFromLocal(db, up).filter(allow); fullNumber = false }
         if (byNum.isNotEmpty()) {
             val ranked = rank(byNum, words, upWords, japanese)
             val best = ranked[0]
@@ -68,7 +77,8 @@ object Matcher {
             val codeHit = best.setAbbr.isNotEmpty() && best.setAbbr.uppercase() in upWords
             val unique = ranked.size == 1 || score(ranked[0], words, upWords, japanese) > score(ranked[1], words, upWords, japanese)
             // Korean cards print the Japanese set code and number, but no English or Japanese name to confirm with.
-            val strong = unique && (nameHit || (korean && codeHit))
+            // In a picked set, a whole number that fits one card is enough.
+            val strong = unique && (nameHit || (korean && codeHit) || (locked && fullNumber && ranked.size == 1))
             return Match(if (slab) Kind.SLAB else Kind.CARD, best, ranked.drop(1).take(4),
                 strong = strong, grader = if (slab) grader else null, grade = if (slab) grade else null,
                 numberRead = best.number, korean = korean)
@@ -110,7 +120,8 @@ object Matcher {
      * letters, and the name in Chinese. The set code and number together settle it; a number
      * alone needs the name to agree; the name alone gives a range across its printings.
      */
-    private fun chinese(db: PriceDb, text: String, up: String, slab: Boolean, grader: String?, grade: String?): Match? {
+    private fun chinese(db: PriceDb, text: String, up: String, slab: Boolean, grader: String?, grade: String?,
+                        allow: (Product) -> Boolean): Match? {
         if (db.cnCount == 0) return null
         val kind = if (slab) Kind.SLAB else Kind.CARD
         val codes = HashSet<String>()
@@ -148,6 +159,13 @@ object Matcher {
                 for (c in codes) db.cnByCodeNum["$c|$local"]?.let { byCode.addAll(it) }
             }
         }
+        byCode.retainAll(allow)
+        byNum.retainAll(allow)
+        if (byCode.isEmpty() && byNum.isEmpty()) {
+            // A picked set: the number on its own.
+            for (l in locals) db.cnByLocal[l]?.let { list -> list.filterTo(byNum, allow) }
+            if (byNum.size > 1 && byNum.any { it.compactName in named }) byNum.retainAll { it.compactName in named }
+        }
         if (byCode.isNotEmpty()) {
             val ranked = byCode.sortedByDescending { if (it.compactName in named) 1 else 0 }
             return Match(kind, ranked[0], (ranked.drop(1) + byNum.filter { it !in byCode }).take(4), strong = ranked.size == 1,
@@ -165,7 +183,7 @@ object Matcher {
             // The longest name read wins ("超级喷火龙X ex" over "喷火龙").
             val longest = named.maxOf { it.length }
             val top = named.filter { it.length == longest }.flatMap { db.cnByName[it] ?: emptyList() }
-                .sortedByDescending { it.bestMarket }
+                .filter(allow).sortedByDescending { it.bestMarket }
             if (top.isNotEmpty()) return Match(if (slab) Kind.SLAB else Kind.NAME_ONLY, top[0], top.drop(1).take(6), false,
                 if (slab) grader else null, if (slab) grade else null)
         }
@@ -200,6 +218,35 @@ object Matcher {
             }
         }
         return out.toList()
+    }
+
+    /** Cards whose number on its own (the part before the slash) is on screen. */
+    private fun cardsFromLocal(db: PriceDb, up: String): List<Product> {
+        val out = LinkedHashSet<Product>()
+        for (m in NUMBER.findAll(up)) for (a in variants(m.groupValues[1])) {
+            val local = PriceDb.numKey("$a/1")?.substringBefore('/') ?: continue
+            db.byLocal[local]?.let { out.addAll(it) }
+        }
+        for (m in HASH_NUMBER.findAll(up)) {
+            val local = PriceDb.numKey(m.groupValues[1] + "/1")?.substringBefore('/') ?: continue
+            db.byLocal[local]?.let { out.addAll(it) }
+        }
+        return out.toList()
+    }
+
+    /**
+     * The same card in another set, when you pick a set for a card already on screen:
+     * same number and name first, then same name, then same number.
+     */
+    fun inSet(db: PriceDb, p: Product, setKey: String): Product? {
+        if (p.setKey == setKey) return p
+        val local = (PriceDb.numKey(p.number) ?: PriceDb.numKey("${p.number}/1"))?.substringBefore('/')
+        val name = Product.baseName(p.name).lowercase()
+        val inSet = db.products.filter { it.setKey == setKey }
+        fun loc(x: Product) = (PriceDb.numKey(x.number) ?: PriceDb.numKey("${x.number}/1"))?.substringBefore('/')
+        return inSet.firstOrNull { local != null && loc(it) == local && Product.baseName(it.name).lowercase() == name }
+            ?: inSet.filter { Product.baseName(it.name).lowercase() == name }.maxByOrNull { it.bestMarket }
+            ?: inSet.firstOrNull { local != null && loc(it) == local }
     }
 
     private fun variants(raw: String): List<String> {
