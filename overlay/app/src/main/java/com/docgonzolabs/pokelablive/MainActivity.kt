@@ -33,6 +33,9 @@ class MainActivity : Activity() {
     private lateinit var startBtn: Button
     private lateinit var priceInfo: TextView
     private lateinit var updateBtn: Button
+    private lateinit var setBtn: Button
+    private lateinit var clearSetBtn: Button
+    private lateinit var setInfo: TextView
     private var downloading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,6 +53,11 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
+        val lock = prefs.setLock
+        setBtn.text = if (lock.isEmpty()) "Pick a set" else "Set: ${lock.substringAfter('|')}"
+        setInfo.text = if (lock.isEmpty()) "Any set: cards from every set can match."
+            else "Only cards from ${lock.substringAfter('|')} match, in the camera and the overlay. Pick Any set in the list to go back."
+        clearSetBtn.visibility = if (lock.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE
         val canDraw = Settings.canDrawOverlays(this)
         overlayStep.text = if (canDraw) "✓ Allowed to show over other apps" else "1. Allow showing over other apps"
         overlayStep.isEnabled = !canDraw
@@ -175,6 +183,14 @@ class MainActivity : Activity() {
         col.addView(bigButton("Open the card show camera", false) { startActivity(Intent(this, ShowActivity::class.java)) })
         col.addView(label("Point the phone's camera at a card, slab label or sealed box and its value shows, with what to offer. Uses the same prices, saved on this phone, so it works without signal on a show floor.", 12.5f, 0xFF8A8F98.toInt()))
 
+        col.addView(section("WHICH SET"))
+        setBtn = bigButton("Pick a set", false) { SetPickerActivity.open(this) }
+        col.addView(setBtn)
+        clearSetBtn = bigButton("Use any set", false) { prefs.setLock = ""; refresh() }
+        col.addView(clearSetBtn)
+        setInfo = label("", 12.5f, 0xFF8A8F98.toInt())
+        col.addView(setInfo)
+
         col.addView(section("PRICES"))
         priceInfo = label("", 13.5f)
         col.addView(priceInfo)
@@ -246,8 +262,9 @@ class MainActivity : Activity() {
             "3. Drag the price card somewhere outside the box, away from the bid button.\n" +
             "4. When a card's number (like 120/084), a slab label or a box's name is readable, the price shows. The box flashes green on a new read.\n" +
             "5. Tap the price card to see other close matches and pick the right one.\n" +
-            "6. If the seller is showing Korean or Chinese cards, tap the language button on the price card (Auto, EN, JP, KR, CN).\n\n" +
-            "At a card show: tap Open the card show camera and hold the card inside the frame, filling it. Tap the picture to focus, Light for the flash in a dim hall, and the NM button to set the card's condition (LP, MP, HP, DMG lower the value like Con Mode). Hold keeps the card on screen while you talk. Add to stack adds it to a running total for a pile or a trade.\n\n" +
+            "6. If the seller is showing Korean or Chinese cards, tap the language button on the price card (Auto, EN, JP, KR, CN).\n" +
+            "7. If the seller is opening one set, or a number is hard to read, tap Set on the price card and pick the set. Only cards from that set match until you pick Any set.\n\n" +
+            "At a card show: tap Open the card show camera and hold the card inside the frame, filling it. Tap the picture to focus, Light for the flash in a dim hall, and the NM button to set the card's condition (LP, MP, HP, DMG lower the value like Con Mode). Hold keeps the card on screen while you talk. Add to stack adds it to a running total for a pile or a trade. Going through a binder or a box from one set? Tap the set button at the top (Any set) and pick it, so only that set's cards match.\n\n" +
             "Reads work best when the seller holds the card close and still. A card held far away, at an angle or in glare may only give its name, and then you'll see the price range across its printings.",
             13.5f))
 

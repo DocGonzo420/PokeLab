@@ -105,6 +105,9 @@ class OverlayService : Service() {
     private lateinit var pauseBtn: TextView
     private lateinit var adjustBtn: TextView
     private lateinit var langBtn: TextView
+    private lateinit var setBtn: TextView
+    private var lastLock: String? = null
+    private var noticeUntil = 0L
 
     @Volatile private var boxRect = Rect()
     @Volatile private var cardRect = Rect()
@@ -242,6 +245,7 @@ class OverlayService : Service() {
             db = PriceDb.current
             if (err != null && db == null) { setStatus(err); return }
         }
+        main.post { if (::setBtn.isInitialized) setBtn.text = "Set: " + Prefs.setLabel(prefs.setLock, PriceDb.current) }
         db?.let { setStatus("Ready · ${String.format(Locale.US, "%,d", it.products.size)} cards from ${it.builtAt.take(10)} · ${Prefs.langName(prefs.cardLang)}") }
     }
 
@@ -289,7 +293,8 @@ class OverlayService : Service() {
         // Small text reads better a little bigger.
         val scale = if (crop.width < 1000) min(2f, 1200f / crop.width) else 1f
         val input = if (scale > 1.05f) Bitmap.createScaledBitmap(crop, (crop.width * scale).toInt(), (crop.height * scale).toInt(), true) else crop
-        val lang = prefs.cardLang
+        val lang = prefs.readLang
+        val setLock = prefs.setLock
         val result = Tasks.await(textReader(lang).process(InputImage.fromBitmap(input, 0)), 3, TimeUnit.SECONDS)
 
         // Leave out our own price card if it sits over the scan area.
@@ -301,8 +306,8 @@ class OverlayService : Service() {
             if (bb != null && cardRect.width() > 0 && Rect.intersects(bb, ownScaled)) continue
             lines.add(l.text)
         }
-        if (lang != prefs.cardLang) return  // switched while reading
-        val m = Matcher.match(db, lines, lang)
+        if (lang != prefs.readLang || setLock != prefs.setLock) return  // switched while reading
+        val m = Matcher.match(db, lines, lang, setLock)
         lastReadMs = SystemClock.uptimeMillis() - t0
         if (m == null) return
         val p = pending
@@ -477,11 +482,17 @@ class OverlayService : Service() {
         val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(8f), 0, 0) }
         pauseBtn = button("Pause") { togglePause() }
         adjustBtn = button("Move box") { setAdjusting(!adjusting) }
-        langBtn = button(Prefs.langLabel(prefs.cardLang)) { nextLang() }
+        langBtn = button(Prefs.langLabel(prefs.readLang)) { nextLang() }
+        setBtn = button("Set: " + Prefs.setLabel(prefs.setLock, PriceDb.current)) { SetPickerActivity.open(this) }
         val stopBtn = button("Stop") { stopSelf() }
         val gap = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f) }
         controls.addView(pauseBtn, gap); controls.addView(adjustBtn, LinearLayout.LayoutParams(gap))
-        controls.addView(langBtn, LinearLayout.LayoutParams(gap)); controls.addView(stopBtn)
+        controls.addView(stopBtn)
+        // Second row: which cards to read.
+        val controls2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(6f), 0, 0) }
+        controls2.addView(setBtn, LinearLayout.LayoutParams(gap)); controls2.addView(langBtn)
+        styleSetBtn(prefs.setLock.isNotEmpty())
+        lastLock = prefs.setLock
 
         card.addView(head)
         card.addView(sub)
@@ -492,6 +503,7 @@ class OverlayService : Service() {
         card.addView(more)
         card.addView(status)
         card.addView(controls)
+        card.addView(controls2)
         price.visibility = View.GONE; priceLabel.visibility = View.GONE; sources.visibility = View.GONE; bid.visibility = View.GONE
         sub.text = "Move the box over where the seller shows cards. Tap this card for other matches."
 
@@ -534,6 +546,10 @@ class OverlayService : Service() {
 
     /** Auto → EN → JP → KR → CN → Auto. */
     private fun nextLang() {
+        if (prefs.setLock.isNotEmpty()) {
+            setStatus("The language follows the set you picked. Tap Set and pick Any set to change it.")
+            return
+        }
         val l = Prefs.LANGS[(Prefs.LANGS.indexOf(prefs.cardLang) + 1) % Prefs.LANGS.size]
         prefs.cardLang = l
         langBtn.text = Prefs.langLabel(l)
@@ -548,13 +564,44 @@ class OverlayService : Service() {
         })
     }
 
+    private fun styleSetBtn(on: Boolean) {
+        setBtn.background = rounded(if (on) 0xFFFFCB05.toInt() else 0x33FFFFFF, dp(14f).toFloat())
+        setBtn.setTextColor(if (on) 0xFF14181F.toInt() else Color.WHITE)
+    }
+
+    /** After the set picker: update the buttons, and move the card on screen into the picked set. */
+    private fun applySetLock() {
+        val lock = prefs.setLock
+        val db = PriceDb.current
+        lastLock = lock
+        setBtn.text = "Set: " + Prefs.setLabel(lock, db)
+        styleSetBtn(lock.isNotEmpty())
+        langBtn.text = Prefs.langLabel(prefs.readLang)
+        lastSig = null
+        wh.post { pending = null }
+        val setName = lock.substringAfter('|')
+        noticeUntil = SystemClock.uptimeMillis() + 4000
+        if (lock.isEmpty()) { setStatus("Matching cards from every set."); return }
+        val m = shown
+        if (m == null || db == null) { setStatus("Only matching cards from $setName."); return }
+        val p = Matcher.inSet(db, m.product, lock)
+        if (p == null) { setStatus("${m.product.name} isn't in $setName. Waiting for the next card."); return }
+        if (p !== m.product) {
+            shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p, emptyList(), true,
+                m.grader, m.grade, p.number, m.korean)
+            render()
+        }
+        setStatus("Only matching cards from $setName.")
+    }
+
     private fun setStatus(s: String) = main.post { if (::status.isInitialized) status.text = s }
 
     private val ticker = object : Runnable {
         override fun run() {
             if (!running) return
+            if (prefs.setLock != lastLock) applySetLock()
             val m = shown
-            if (m != null && !paused && !adjusting) {
+            if (m != null && !paused && !adjusting && SystemClock.uptimeMillis() > noticeUntil) {
                 val age = (SystemClock.uptimeMillis() - shownAt) / 1000
                 status.text = "Seen ${if (age < 1) "now" else "${age}s ago"} · read in ${lastReadMs} ms · prices ${PriceDb.current?.builtAt?.take(10) ?: ""}"
                 if (age >= 2 && box.state == BoxView.State.HIT) box.state = BoxView.State.IDLE

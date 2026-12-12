@@ -26,6 +26,16 @@ Tap **Open the card show camera** in the app. The same text reader and the same 
 - **Add to stack** keeps a running list with the market total, offer and max for the whole pile. It's saved on the phone until you clear it.
 - The language button works as on the overlay (Auto, EN, JP, KR, CN). Korean and Chinese reference prices get no offer numbers and are left out of stack totals.
 
+## Picking the set by hand
+
+When you know which set the cards are from (a seller opening one set, a binder of one set, a number that's hard to read), pick it:
+
+- Camera: tap the set button at the top (it says **Any set**). Overlay: tap **Set** on the price card. Or use **Pick a set** on the setup screen.
+- Search by name or set code, or filter by English, Japanese or Chinese. Newest sets come first.
+- While a set is picked, only cards from that set match, in both the camera and the overlay. The card number on its own is enough, so a misread set total still finds the card, and a full number that fits one card in the set shows at once. A number with no name still waits for a second read.
+- Picking a set while a card is shown moves it to the same card in that set (same number and name, then same name, then same number), so you can fix the printing in one step.
+- The language follows the set (a Japanese set reads Japanese cards; Korean mode stays Korean). Pick **Any set** to go back to matching everything.
+
 ## Price sources
 
 | Source | What | How |
