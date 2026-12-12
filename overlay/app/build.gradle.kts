@@ -51,4 +51,12 @@ dependencies {
     // Reads Chinese names (and Latin letters) in Chinese mode.
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")
+    // Card show mode: the camera picture and its frames.
+    val camerax = "1.4.1"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.activity:activity-ktx:1.9.3")
+    implementation("androidx.core:core-ktx:1.13.1")
 }

@@ -162,7 +162,7 @@ class MainActivity : Activity() {
             setPadding(dp(20f), dp(28f), dp(20f), dp(40f))
         }
         col.addView(label("Poke Lab Live", 26f, Color.WHITE, true))
-        col.addView(label("Shows a Pokemon card, slab or sealed product's market value on top of a live stream, a moment after it's on screen.", 14f, 0xFFB8BEC8.toInt()))
+        col.addView(label("Shows a Pokemon card, slab or sealed product's market value on top of a live stream, a moment after it's on screen. At a card show, the camera does the same for cards in front of you.", 14f, 0xFFB8BEC8.toInt()))
 
         col.addView(section("SET UP"))
         overlayStep = bigButton("1. Allow showing over other apps", false) { askOverlay() }
@@ -170,6 +170,10 @@ class MainActivity : Activity() {
         startBtn = bigButton("Start the overlay", true) { startOrStop() }
         col.addView(startBtn)
         col.addView(label("When Android asks what to share, choose the entire screen. The phone then shows that it's recording the screen. Nothing is saved or sent anywhere: the words are read on this phone.", 12.5f, 0xFF8A8F98.toInt()))
+
+        col.addView(section("CARD SHOW"))
+        col.addView(bigButton("Open the card show camera", false) { startActivity(Intent(this, ShowActivity::class.java)) })
+        col.addView(label("Point the phone's camera at a card, slab label or sealed box and its value shows, with what to offer. Uses the same prices, saved on this phone, so it works without signal on a show floor.", 12.5f, 0xFF8A8F98.toInt()))
 
         col.addView(section("PRICES"))
         priceInfo = label("", 13.5f)
@@ -181,6 +185,10 @@ class MainActivity : Activity() {
         col.addView(section("SETTINGS"))
         col.addView(label("Max bid, as a % of the value", 13.5f))
         col.addView(field("80", prefs.maxBidPercent.toString(), true) { it.toIntOrNull()?.let { v -> prefs.maxBidPercent = v } })
+        col.addView(label("Card show: your opening offer, as a % of the value", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
+        col.addView(field("75", prefs.showOfferPercent.toString(), true) { it.toIntOrNull()?.let { v -> prefs.showOfferPercent = v } })
+        col.addView(label("Card show: the most you'd pay, as a % of the value", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
+        col.addView(field("85", prefs.showMaxPercent.toString(), true) { it.toIntOrNull()?.let { v -> prefs.showMaxPercent = v } })
         col.addView(label("PriceCharting API token (optional, for graded slab prices)", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
         col.addView(field("Paste your token", prefs.priceChartingToken, false) { prefs.priceChartingToken = it })
         col.addView(label("Without it, a slab shows the raw card's price. PriceCharting's API comes with their paid plan.", 12.5f, 0xFF8A8F98.toInt()))
@@ -239,6 +247,7 @@ class MainActivity : Activity() {
             "4. When a card's number (like 120/084), a slab label or a box's name is readable, the price shows. The box flashes green on a new read.\n" +
             "5. Tap the price card to see other close matches and pick the right one.\n" +
             "6. If the seller is showing Korean or Chinese cards, tap the language button on the price card (Auto, EN, JP, KR, CN).\n\n" +
+            "At a card show: tap Open the card show camera and hold the card inside the frame, filling it. Tap the picture to focus, Light for the flash in a dim hall, and the NM button to set the card's condition (LP, MP, HP, DMG lower the value like Con Mode). Hold keeps the card on screen while you talk. Add to stack adds it to a running total for a pile or a trade.\n\n" +
             "Reads work best when the seller holds the card close and still. A card held far away, at an angle or in glare may only give its name, and then you'll see the price range across its printings.",
             13.5f))
 
