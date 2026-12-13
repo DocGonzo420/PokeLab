@@ -99,6 +99,7 @@ class OverlayService : Service() {
     private lateinit var price: TextView
     private lateinit var priceLabel: TextView
     private lateinit var sources: TextView
+    private lateinit var graded: TextView
     private lateinit var bid: TextView
     private lateinit var status: TextView
     private lateinit var more: LinearLayout
@@ -476,6 +477,7 @@ class OverlayService : Service() {
         price = text(28f, 0xFFFFCB05.toInt(), true)
         priceLabel = text(10.5f, 0xFFB8BEC8.toInt())
         sources = text(11.5f, 0xFFE6E8EC.toInt()).apply { maxWidth = dp(260f) }
+        graded = text(11.5f, 0xFF7FB2FF.toInt()).apply { maxWidth = dp(260f) }
         bid = text(12.5f, 0xFF35D07F.toInt(), true)
         status = text(10f, 0xFF8A8F98.toInt()).apply { maxWidth = dp(260f) }
         more = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -498,13 +500,14 @@ class OverlayService : Service() {
         card.addView(sub)
         card.addView(price)
         card.addView(priceLabel)
+        card.addView(graded)
         card.addView(sources)
         card.addView(bid)
         card.addView(more)
         card.addView(status)
         card.addView(controls)
         card.addView(controls2)
-        price.visibility = View.GONE; priceLabel.visibility = View.GONE; sources.visibility = View.GONE; bid.visibility = View.GONE
+        price.visibility = View.GONE; priceLabel.visibility = View.GONE; graded.visibility = View.GONE; sources.visibility = View.GONE; bid.visibility = View.GONE
         sub.text = "Move the box over where the seller shows cards. Tap this card for other matches."
 
         cardLp = baseLp(WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT, touchable = true).apply {
@@ -588,7 +591,7 @@ class OverlayService : Service() {
         if (p == null) { setStatus("${m.product.name} isn't in $setName. Waiting for the next card."); return }
         if (p !== m.product) {
             shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p, emptyList(), true,
-                m.grader, m.grade, p.number, m.korean)
+                m.grader, m.grade, p.number, m.korean, m.pristine)
             render()
         }
         setStatus("Only matching cards from $setName.")
@@ -622,7 +625,7 @@ class OverlayService : Service() {
     private fun pick(p: Product) {
         val m = shown ?: return
         shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p,
-            (listOf(m.product) + m.others).filter { it !== p }, true, m.grader, m.grade, p.number, m.korean)
+            (listOf(m.product) + m.others).filter { it !== p }, true, m.grader, m.grade, p.number, m.korean, m.pristine)
         if (m.kind == Kind.SLAB && !p.isChinese && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(p)) {
             val token = prefs.priceChartingToken
             Thread { PriceCharting.lookup(token, p); main.post { render() } }.start()
@@ -656,6 +659,8 @@ class OverlayService : Service() {
         var value: Double? = main?.market ?: main?.mid ?: cmUsd(0)
         var label = if (main?.market != null) "TCGplayer market · ${main.sub}" else if (main?.mid != null) "TCGplayer mid · ${main.sub}" else "Cardmarket trend"
         var range: String? = null
+        // CGC estimates from the near-mint price, worked out before value changes. Not for KR/CN reference prices.
+        val est = if (ref || m.kind == Kind.SEALED) null else Graded.of(p, value)
         if (p.isChinese) {
             val r = p.refParts
             val en = r.getOrNull(0)?.let { Product.baseName(it) }.orEmpty()
@@ -680,8 +685,10 @@ class OverlayService : Service() {
         if (m.kind == Kind.SLAB && !p.isChinese) {
             val g = PriceCharting.cached(p)
             val gp = g?.let { PriceCharting.priceFor(it, m.grader, m.grade) }
+            val slabEst = est?.let { Graded.forSlab(it, m.grader, m.grade, m.pristine) }
             when {
                 gp != null -> { value = gp.second; label = "PriceCharting ${gp.first} · raw ${money(main?.market)}" + if (m.korean) " · Japanese printing" else "" }
+                slabEst != null -> { label = "${slabEst.second} from raw ${money(value)}, not a sales price"; value = slabEst.first }
                 prefs.priceChartingToken.isEmpty() -> label = "Raw card price · graded prices need a PriceCharting token"
                 g == null && !PriceCharting.has(p) -> label = "Raw card price · getting graded price…"
                 else -> label = "Raw card price · no graded price found"
@@ -701,9 +708,10 @@ class OverlayService : Service() {
             bits.add(otherPrintings.joinToString(" · ") { "${short(it.sub)} ${money(it.market ?: it.mid)}" })
         }
         sources.text = bits.joinToString(" · ")
+        graded.text = if (est == null || range != null || !prefs.showGraded) "" else Graded.line(est)
         val pct = prefs.maxBidPercent
         bid.text = if (ref) "" else value?.let { "Max bid ($pct%): ${money(it * pct / 100.0)}" } ?: ""
-        for (v in listOf(price, priceLabel, sources, bid)) v.visibility = if ((v as TextView).text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        for (v in listOf(price, priceLabel, graded, sources, bid)) v.visibility = if ((v as TextView).text.isNullOrEmpty()) View.GONE else View.VISIBLE
         tag.background = rounded(when (m.kind) {
             Kind.SLAB -> 0xFF7FB2FF.toInt(); Kind.SEALED -> 0xFFC79BFF.toInt(); Kind.NAME_ONLY -> 0xFFFF9F43.toInt()
             else -> if (ref) 0xFFB8BEC8.toInt() else 0xFFFFCB05.toInt()

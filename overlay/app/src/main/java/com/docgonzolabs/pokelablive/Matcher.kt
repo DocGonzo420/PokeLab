@@ -14,6 +14,8 @@ class Match(
     val numberRead: String? = null,
     /** Read in Korean mode: the card is Korean, the product is its Japanese printing. */
     val korean: Boolean = false,
+    /** A CGC label that reads Pristine 10 (sells well above Gem Mint 10). */
+    val pristine: Boolean = false,
 )
 
 /** Turns the words read off the screen into a product from the price file. */
@@ -62,6 +64,7 @@ object Matcher {
         }
         val slab = (grader != null && (grade != null || "CERT" in up)) || gw != null
         if (slab && grader == null) grader = "PSA"
+        val pristine = slab && grader == "CGC" && grade == "10" && "PRISTINE" in up
 
         if (lang == "cn") return chinese(db, text, up, slab, grader, grade, if (locked) { p -> p.setKey == setLock } else { _ -> true })
 
@@ -81,7 +84,7 @@ object Matcher {
             val strong = unique && (nameHit || (korean && codeHit) || (locked && fullNumber && ranked.size == 1))
             return Match(if (slab) Kind.SLAB else Kind.CARD, best, ranked.drop(1).take(4),
                 strong = strong, grader = if (slab) grader else null, grade = if (slab) grade else null,
-                numberRead = best.number, korean = korean)
+                numberRead = best.number, korean = korean, pristine = pristine)
         }
 
         // 2. A slab label: "#120" plus the card's name.
@@ -95,10 +98,10 @@ object Matcher {
             if (named.isNotEmpty()) {
                 val ranked = rank(named, words, upWords, japanese)
                 val strong = ranked.size == 1 || score(ranked[0], words, upWords, japanese) > score(ranked[1], words, upWords, japanese)
-                return Match(Kind.SLAB, ranked[0], ranked.drop(1).take(4), strong, grader, grade, ranked[0].number, korean)
+                return Match(Kind.SLAB, ranked[0], ranked.drop(1).take(4), strong, grader, grade, ranked[0].number, korean, pristine)
             }
             nameOnly(db, words, upWords, japanese, allow)?.let { (best, rest) ->
-                return Match(Kind.SLAB, best, rest, false, grader, grade, null, korean)
+                return Match(Kind.SLAB, best, rest, false, grader, grade, null, korean, pristine)
             }
         }
 

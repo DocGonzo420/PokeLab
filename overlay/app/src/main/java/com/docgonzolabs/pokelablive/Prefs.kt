@@ -16,6 +16,11 @@ class Prefs(context: Context) {
         get() = sp.getString("pcToken", "") ?: ""
         set(v) = sp.edit().putString("pcToken", v.trim()).apply()
 
+    /** Show the CGC 9 and CGC 10 estimates under a card's price. */
+    var showGraded: Boolean
+        get() = sp.getBoolean("showGraded", true)
+        set(v) = sp.edit().putBoolean("showGraded", v).apply()
+
     /** Scan area, as fractions of the screen. */
     var boxLeft: Float
         get() = sp.getFloat("boxL", 0.08f)

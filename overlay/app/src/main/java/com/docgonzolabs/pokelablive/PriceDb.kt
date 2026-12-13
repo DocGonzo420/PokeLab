@@ -24,6 +24,8 @@ class Product(
     val url: String,
     /** Chinese cards: the English printing whose prices this row carries, as name|set|number. */
     val ref: String = "",
+    /** The year the set came out (0 when the price file doesn't say). Drives the graded estimates. */
+    val year: Int = 0,
 ) {
     /** Chinese cards have no price of their own; the prices are the English printing's. */
     val isChinese: Boolean get() = lang == "CN"
@@ -247,7 +249,8 @@ class PriceDb private constructor(
                     // Chinese cards have no product id of their own; give each a unique one.
                     val id = if (c[0] == "CN") --cnId else c[1].toLongOrNull() ?: 0
                     list.add(Product(c[0], id, c[2], c[3], c[4], c[5], c[6], c[7] == "S",
-                        prices, cm, c.getOrElse(10) { "" }, c.getOrElse(11) { "" }))
+                        prices, cm, c.getOrElse(10) { "" }, c.getOrElse(11) { "" },
+                        c.getOrNull(12)?.toIntOrNull() ?: 0))
                 }
             }
             return PriceDb(built, fx, list)
