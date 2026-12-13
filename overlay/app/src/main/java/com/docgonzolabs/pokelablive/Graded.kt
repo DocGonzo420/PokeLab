@@ -49,7 +49,7 @@ object Graded {
         val m9 = max(0.85, e.m9 * ease)
         val m10 = max(1.5, e.m10 * ease)
         val c9 = max(14.0, raw * m9)
-        val c10 = max(22.0, raw * m10, c9 * 1.4)
+        val c10 = max(max(22.0, raw * m10), c9 * 1.4)
         return Estimate(round(c9), round(c10), e.rough)
     }
 
