@@ -207,7 +207,18 @@ class MainActivity : Activity() {
         col.addView(field("85", prefs.showMaxPercent.toString(), true) { it.toIntOrNull()?.let { v -> prefs.showMaxPercent = v } })
         col.addView(label("PriceCharting API token (optional, for graded slab prices)", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
         col.addView(field("Paste your token", prefs.priceChartingToken, false) { prefs.priceChartingToken = it })
-        col.addView(label("Without it, a slab shows the raw card's price. PriceCharting's API comes with their paid plan.", 12.5f, 0xFF8A8F98.toInt()))
+        col.addView(label("Without it, a CGC 9 or CGC 10 slab shows the CGC estimate below, and other slabs show the raw card's price. PriceCharting's API comes with their paid plan.", 12.5f, 0xFF8A8F98.toInt()))
+        col.addView(label("CGC 9 and 10 estimates", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
+        val gradedBtn = bigButton("", false) {}
+        fun paintGraded() { gradedBtn.text = if (prefs.showGraded) "Showing CGC estimates · tap to hide" else "CGC estimates hidden · tap to show" }
+        gradedBtn.setOnClickListener { prefs.showGraded = !prefs.showGraded; paintGraded() }
+        paintGraded()
+        col.addView(gradedBtn)
+        col.addView(label(
+            "Under each card's price: what it might sell for in a CGC 9 and a CGC 10 slab, worked out from its raw near-mint price and the set's age. " +
+            "They're estimates, not sales: no free source has graded sales. In spot checks against real CGC sales, recent cards came out within about 20% (often a little low on hot new sets); older cards (2010 and before) can be far off. " +
+            "A CGC 9 or 10 slab uses the estimate as its value and max bid. Not shown for Korean or Chinese cards, whose price is another printing's.",
+            12.5f, 0xFF8A8F98.toInt()))
         col.addView(label("How often to read the screen", 13.5f).apply { setPadding(0, dp(12f), 0, dp(2f)) })
         val speeds = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val options = listOf("Fastest" to 120, "Fast" to 200, "Battery saver" to 450)

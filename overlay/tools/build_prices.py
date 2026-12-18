@@ -101,6 +101,9 @@ def tcgplayer_rows():
         print(f"{lang}: {len(groups)} sets", file=sys.stderr)
         for g in groups:
             gid = g["groupId"]
+            # Release year, for the app's graded estimates (older sets grade very differently).
+            m = re.match(r"(\d{4})", str(g.get("publishedOn") or ""))
+            year = m.group(1) if m else ""
             try:
                 products = get_json(f"{TCGCSV}/{cat}/{gid}/products")["results"]
                 prices = get_json(f"{TCGCSV}/{cat}/{gid}/prices")["results"]
@@ -124,7 +127,7 @@ def tcgplayer_rows():
                     continue
                 rows.append([lang, str(pr["productId"]), name, number, clean(ext.get("Rarity")),
                              clean(g.get("abbreviation")), clean(g.get("name")),
-                             "C" if number else "S", ";".join(pl), "", clean(pr.get("url")), gid])
+                             "C" if number else "S", ";".join(pl), "", clean(pr.get("url")), gid, year])
     return rows
 
 
@@ -233,7 +236,7 @@ def chinese_rows(rows, ptcgo):
             if twin:
                 linked += 1
                 out.append(["CN", "0", name, number, clean(c.get("rarity")), code, clean(s.get("name")), "C",
-                            twin[8], twin[9], twin[10], f"{twin[2]}|{twin[6]}|{twin[3]}"])
+                            twin[8], twin[9], twin[10], f"{twin[2]}|{twin[6]}|{twin[3]}", twin[12]])
             else:
                 ref = f"{name_en}||{code_en} {num_en}".strip() if name_en else ""
                 out.append(["CN", "0", name, number, clean(c.get("rarity")), code, clean(s.get("name")), "C",
@@ -260,6 +263,7 @@ def main():
     rows = tcgplayer_rows()
     if len(rows) < 5000:
         sys.exit(f"only {len(rows)} products; not publishing")
+    print(f"release year known for {sum(1 for r in rows if r[12])} of {len(rows)} products", file=sys.stderr)
     ptcgo = {}
     cm = cardmarket_map(ptcgo)
     hits = 0
@@ -280,7 +284,8 @@ def main():
     base = [r[:11] for r in rows]
     write(out_path, header, base)
     if out2:
-        write(out2, header, base + cn)
+        # Version 2 adds column 12, the ref for Chinese cards, and column 13, the set's release year.
+        write(out2, header, [r[:11] + ["", r[12]] for r in rows] + cn)
 
 
 if __name__ == "__main__":

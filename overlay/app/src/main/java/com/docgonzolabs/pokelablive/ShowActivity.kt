@@ -115,6 +115,7 @@ class ShowActivity : ComponentActivity() {
     private lateinit var condBtn: TextView
     private lateinit var priceLabel: TextView
     private lateinit var sources: TextView
+    private lateinit var graded: TextView
     private lateinit var offers: TextView
     private lateinit var vendor: TextView
     private lateinit var more: LinearLayout
@@ -184,7 +185,7 @@ class ShowActivity : ComponentActivity() {
         }
         if (p !== m.product) {
             shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p, emptyList(), true,
-                m.grader, m.grade, p.number, m.korean)
+                m.grader, m.grade, p.number, m.korean, m.pristine)
             pinned = emptySet()
             expanded = false
             render()
@@ -346,7 +347,7 @@ class ShowActivity : ComponentActivity() {
         val m = shown ?: return
         val all = listOf(m.product) + m.others
         shown = Match(if (m.kind == Kind.NAME_ONLY) Kind.CARD else m.kind, p,
-            all.filter { it !== p }, true, m.grader, m.grade, p.number, m.korean)
+            all.filter { it !== p }, true, m.grader, m.grade, p.number, m.korean, m.pristine)
         pinned = all.map { it.id }.toSet()
         expanded = false
         if (m.kind == Kind.SLAB && !p.isChinese && prefs.priceChartingToken.isNotEmpty() && !PriceCharting.has(p)) {
@@ -380,6 +381,7 @@ class ShowActivity : ComponentActivity() {
         priceLabel.text = if (v.raw && cond != Condition.NM && v.value != null)
             "${cond.label} at ${(cond.factor * 100).toInt()}% of near mint ${money(v.value)} · ${v.label}" else v.label
         sources.text = v.sources
+        graded.text = if (prefs.showGraded) v.graded else ""
 
         val o = prefs.showOfferPercent; val x = prefs.showMaxPercent
         offers.text = when {
@@ -389,7 +391,7 @@ class ShowActivity : ComponentActivity() {
         }
         vendor.text = if (v.reference || v.unsure || value == null) "" else
             "Selling to a vendor: cash usually ${money(value * 0.60)}–${money(value * 0.70)} · trade credit ${money(value * 0.75)}–${money(value * 0.85)}"
-        for (t in listOf(tag, sub, price, priceLabel, sources, offers, vendor)) t.visibility = if (t.text.isNullOrEmpty()) View.GONE else View.VISIBLE
+        for (t in listOf(tag, sub, price, priceLabel, graded, sources, offers, vendor)) t.visibility = if (t.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         matchesBtn.visibility = if (m.others.isNotEmpty()) View.VISIBLE else View.GONE
         addBtn.visibility = View.VISIBLE
 
@@ -619,6 +621,7 @@ class ShowActivity : ComponentActivity() {
         priceRow.addView(price, LinearLayout.LayoutParams(0, -2, 1f)); priceRow.addView(condBtn)
         priceLabel = text(11f, 0xFFB8BEC8.toInt()).apply { visibility = View.GONE }
         sources = text(12f, 0xFFE6E8EC.toInt()).apply { visibility = View.GONE }
+        graded = text(12f, 0xFF7FB2FF.toInt()).apply { visibility = View.GONE }
         offers = text(14f, 0xFF35D07F.toInt(), true).apply { visibility = View.GONE; setPadding(0, dp(6f), 0, 0) }
         vendor = text(12f, 0xFFB8BEC8.toInt()).apply { visibility = View.GONE }
         more = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
@@ -629,7 +632,7 @@ class ShowActivity : ComponentActivity() {
         stackBtn = chip("Stack") { openStack() }
         val cgap = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f) }
         controls.addView(matchesBtn, cgap); controls.addView(addBtn, LinearLayout.LayoutParams(cgap)); controls.addView(stackBtn)
-        for (v in listOf(head, sub, priceRow, priceLabel, sources, offers, vendor, more, status)) panel.addView(v)
+        for (v in listOf(head, sub, priceRow, priceLabel, graded, sources, offers, vendor, more, status)) panel.addView(v)
         panel.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(controls) })
         val panelWrap = ScrollView(this).apply { isFillViewport = false; addView(panel) }
         root.addView(panelWrap, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {

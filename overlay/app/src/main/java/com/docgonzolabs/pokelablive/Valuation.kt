@@ -18,6 +18,8 @@ class Valuation(
     val unsure: Boolean,
     /** True when condition matters (a raw card, not a slab or sealed). */
     val raw: Boolean,
+    /** "CGC 9 ~$… · CGC 10 ~$… · estimate", or empty. */
+    val graded: String = "",
 ) {
     companion object {
         fun of(m: Match, prefs: Prefs): Valuation {
@@ -41,6 +43,9 @@ class Valuation(
                 .filter { it.isNotEmpty() }.joinToString(" · ")
 
             var value: Double? = main?.market ?: main?.mid ?: cmUsd(0)
+            // Graded estimates come from the near-mint price, so work them out before anything changes value.
+            // Not for Korean or Chinese cards, whose price is another printing's.
+            val est = if (ref || m.kind == Kind.SEALED) null else Graded.of(p, value)
             var label = if (main?.market != null) "TCGplayer market · ${main.sub}" else if (main?.mid != null) "TCGplayer mid · ${main.sub}" else "Cardmarket trend"
             var range: String? = null
             var unsure = false
@@ -69,8 +74,10 @@ class Valuation(
             if (m.kind == Kind.SLAB && !p.isChinese) {
                 val g = PriceCharting.cached(p)
                 val gp = g?.let { PriceCharting.priceFor(it, m.grader, m.grade) }
+                val slabEst = est?.let { Graded.forSlab(it, m.grader, m.grade, m.pristine) }
                 when {
                     gp != null -> { value = gp.second; label = "PriceCharting ${gp.first} · raw ${money(main?.market)}" + if (m.korean) " · Japanese printing" else "" }
+                    slabEst != null -> { label = "${slabEst.second} from raw ${money(value)}, not a sales price"; value = slabEst.first }
                     prefs.priceChartingToken.isEmpty() -> label = "Raw card price · graded prices need a PriceCharting token"
                     g == null && !PriceCharting.has(p) -> label = "Raw card price · getting graded price…"
                     else -> label = "Raw card price · no graded price found"
@@ -98,6 +105,7 @@ class Valuation(
                 reference = ref,
                 unsure = unsure,
                 raw = m.kind == Kind.CARD || m.kind == Kind.NAME_ONLY,
+                graded = if (est == null || unsure) "" else Graded.line(est),
             )
         }
 

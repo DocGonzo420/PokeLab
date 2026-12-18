@@ -45,7 +45,7 @@ When you know which set the cards are from (a seller opening one set, a binder o
 | Simplified Chinese cards | Names, set codes and numbers, each linked to its English printing, whose prices it carries for reference | [zsjy947/PTCG-card-data](https://github.com/zsjy947/PTCG-card-data) (CC0), printed set totals from [TCGdex](https://tcgdex.dev) |
 | PriceCharting (optional) | Graded prices (PSA, BGS, CGC, SGC, TAG) for slabs | PriceCharting's official API, with your own token (paid plan), looked up live once per slab |
 
-No free source publishes eBay sold prices or graded prices, so without a PriceCharting token a slab shows the raw card's price. No free source prices Korean or Simplified Chinese cards.
+No free source publishes eBay sold prices or graded prices. So the app shows **CGC 9 and CGC 10 estimates** under each card's price, worked out from the raw near-mint price and the set's release year (`Graded.kt`; the multipliers and the real CGC sales they were checked against are in its comments). Without a PriceCharting token, a CGC 9 or CGC 10 slab uses its estimate as the value and max bid, and other slabs show the raw card's price. Estimates aren't shown for Korean or Chinese cards or sealed product, and can be turned off in settings. No free source prices Korean or Simplified Chinese cards.
 
 ## Build it yourself
 
