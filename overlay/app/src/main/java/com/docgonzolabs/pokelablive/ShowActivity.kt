@@ -385,11 +385,12 @@ class ShowActivity : ComponentActivity() {
 
         val o = prefs.showOfferPercent; val x = prefs.showMaxPercent
         offers.text = when {
-            v.reference || value == null -> ""
+            (v.reference && !v.korean) || value == null -> ""
             v.unsure -> "Pick the printing (Other matches) for offer numbers"
-            else -> "Offer ${money(value * o / 100.0)} ($o%) · pay up to ${money(value * x / 100.0)} ($x%)"
+            else -> "Offer ${money(value * o / 100.0)} ($o%) · pay up to ${money(value * x / 100.0)} ($x%)" +
+                if (v.korean) " · from the Japanese price" else ""
         }
-        vendor.text = if (v.reference || v.unsure || value == null) "" else
+        vendor.text = if ((v.reference && !v.korean) || v.unsure || value == null) "" else
             "Selling to a vendor: cash usually ${money(value * 0.60)}–${money(value * 0.70)} · trade credit ${money(value * 0.75)}–${money(value * 0.85)}"
         for (t in listOf(tag, sub, price, priceLabel, graded, sources, offers, vendor)) t.visibility = if (t.text.isNullOrEmpty()) View.GONE else View.VISIBLE
         matchesBtn.visibility = if (m.others.isNotEmpty()) View.VISIBLE else View.GONE
@@ -435,6 +436,16 @@ class ShowActivity : ComponentActivity() {
 
     /** Auto → EN → JP → KR → CN → Auto. */
     private fun nextLang() {
+        val lockLang = prefs.setLock.substringBefore('|', "")
+        if (lockLang == "JP") {
+            // A Japanese set: Korean cards use the same set codes and numbers, so switch between the two.
+            prefs.cardLang = if (prefs.cardLang == "kr") "jp" else "kr"
+            langBtn.text = Prefs.langLabel(prefs.readLang)
+            exec.execute { pending = null }
+            shown?.let { if (it.korean != (prefs.cardLang == "kr")) { shown = Match(it.kind, it.product, it.others, it.strong, it.grader, it.grade, it.numberRead, prefs.cardLang == "kr", it.pristine); render() } }
+            setStatus(if (prefs.cardLang == "kr") "Korean cards from this set: valued from the Japanese printing." else "Japanese cards from this set.")
+            return
+        }
         if (prefs.setLock.isNotEmpty()) {
             setStatus("The language follows the set you picked. Tap the set button and pick Any set to change it.")
             return
@@ -446,7 +457,7 @@ class ShowActivity : ComponentActivity() {
         val db = PriceDb.current
         setStatus(when {
             l == "cn" && db != null && db.cnCount == 0 -> "Chinese cards: tap Update prices now in the app to get the Chinese card list."
-            l == "kr" -> "Korean cards: matched to the Japanese printing by set code and number."
+            l == "kr" -> "Korean cards: matched to the Japanese printing by set code and number, valued from its price."
             l == "cn" -> "Chinese cards: shows the English printing's price, for reference."
             else -> "Reading ${Prefs.langName(l)} cards."
         })
@@ -466,7 +477,7 @@ class ShowActivity : ComponentActivity() {
 
     // ---------- Stack ----------
 
-    private class StackItem(val name: String, val detail: String, val value: Double?, val reference: Boolean)
+    private class StackItem(val name: String, val detail: String, val value: Double?, val reference: Boolean, val korean: Boolean = false)
 
     private fun addToStack() {
         val m = shown ?: return
@@ -474,7 +485,7 @@ class ShowActivity : ComponentActivity() {
         val value = if (v.unsure) null else planValue(v)
         val detail = listOf(v.tag, m.product.setName, m.product.number, if (v.raw && value != null) cond.label else "")
             .filter { it.isNotEmpty() }.joinToString(" · ")
-        stack.add(StackItem(v.title, detail, value, v.reference))
+        stack.add(StackItem(v.title, detail, value, v.reference && !v.korean, v.korean))
         saveStack()
         renderStackButton()
         addBtn.text = "Added ✓"
@@ -516,12 +527,14 @@ class ShowActivity : ComponentActivity() {
         val sum = stackSum()
         val o = prefs.showOfferPercent; val x = prefs.showMaxPercent
         val refs = stack.count { it.reference }
+        val koreans = stack.count { it.korean && it.value != null }
         val unpriced = stack.count { it.value == null && !it.reference }
         stackTotals.text = if (stack.isEmpty()) "" else buildString {
             append("${stack.size} item${if (stack.size == 1) "" else "s"} · market ${money(sum)}\n")
             append("Offer ${money(sum * o / 100.0)} ($o%) · pay up to ${money(sum * x / 100.0)} ($x%)\n")
             append("Vendor cash ${money(sum * 0.60)}–${money(sum * 0.70)} · trade credit ${money(sum * 0.75)}–${money(sum * 0.85)}")
-            if (refs > 0) append("\n$refs Korean or Chinese card${if (refs == 1) "" else "s"} left out of the totals (reference prices only).")
+            if (koreans > 0) append("\n$koreans Korean card${if (koreans == 1) "" else "s"} valued from the Japanese printing.")
+            if (refs > 0) append("\n$refs Chinese card${if (refs == 1) "" else "s"} left out of the totals (English price for reference only).")
             if (unpriced > 0) append("\n$unpriced item${if (unpriced == 1) "" else "s"} with no price (number unreadable or no price found).")
         }
         stackSheet.visibility = View.VISIBLE
@@ -529,7 +542,7 @@ class ShowActivity : ComponentActivity() {
 
     private fun saveStack() {
         val a = JSONArray()
-        for (s in stack) a.put(JSONObject().put("n", s.name).put("d", s.detail).put("v", s.value ?: JSONObject.NULL).put("r", s.reference))
+        for (s in stack) a.put(JSONObject().put("n", s.name).put("d", s.detail).put("v", s.value ?: JSONObject.NULL).put("r", s.reference).put("k", s.korean))
         prefs.showStack = a.toString()
     }
 
@@ -539,7 +552,7 @@ class ShowActivity : ComponentActivity() {
             val a = JSONArray(prefs.showStack)
             for (i in 0 until a.length()) {
                 val o = a.getJSONObject(i)
-                stack.add(StackItem(o.optString("n"), o.optString("d"), if (o.isNull("v")) null else o.optDouble("v"), o.optBoolean("r")))
+                stack.add(StackItem(o.optString("n"), o.optString("d"), if (o.isNull("v")) null else o.optDouble("v"), o.optBoolean("r"), o.optBoolean("k")))
             }
         } catch (_: Exception) {}
     }

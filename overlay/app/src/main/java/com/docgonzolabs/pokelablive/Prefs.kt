@@ -57,6 +57,10 @@ class Prefs(context: Context) {
     var showOfferPercent: Int
         get() = sp.getInt("showOffer", 75)
         set(v) = sp.edit().putInt("showOffer", v.coerceIn(10, 200)).apply()
+    /** Card show: a Korean card's value, as a % of its Japanese printing's price (there's no Korean price source). */
+    var showKoreanPercent: Int
+        get() = sp.getInt("showKorean", 100)
+        set(v) = sp.edit().putInt("showKorean", v.coerceIn(10, 200)).apply()
     var showMaxPercent: Int
         get() = sp.getInt("showMax", 85)
         set(v) = sp.edit().putInt("showMax", v.coerceIn(10, 200)).apply()

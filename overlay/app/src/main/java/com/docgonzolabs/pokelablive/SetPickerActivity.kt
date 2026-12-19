@@ -40,15 +40,18 @@ class SetPickerActivity : ComponentActivity() {
     private lateinit var status: TextView
     private lateinit var list: ListView
     private val langChips = LinkedHashMap<String, TextView>()
-    private var langFilter = ""          // "" = all languages, else EN / JP / CN
+    private var langFilter = ""          // "" = all languages, else EN / JP / KR / CN (KR lists the Japanese sets)
     private var all: List<PriceDb.SetInfo> = emptyList()
     private var shownSets: List<PriceDb.SetInfo> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        langFilter = when (prefs.setLock.substringBefore('|', "").ifEmpty { prefs.cardLang }) {
-            "EN", "en" -> "EN"; "JP", "jp", "kr" -> "JP"; "CN", "cn" -> "CN"; else -> ""
+        langFilter = when {
+            prefs.cardLang == "kr" && prefs.setLock.substringBefore('|', "") in listOf("", "JP") -> "KR"
+            else -> when (prefs.setLock.substringBefore('|', "").ifEmpty { prefs.cardLang }) {
+                "EN", "en" -> "EN"; "JP", "jp" -> "JP"; "CN", "cn" -> "CN"; else -> ""
+            }
         }
         setContentView(buildUi())
         val db = PriceDb.current
@@ -73,7 +76,7 @@ class SetPickerActivity : ComponentActivity() {
         val q = search.text.toString().trim().lowercase()
         val words = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
         shownSets = all.filter { s ->
-            (langFilter.isEmpty() || s.lang == langFilter) &&
+            (langFilter.isEmpty() || s.lang == langFilter || (langFilter == "KR" && s.lang == "JP")) &&
                 words.all { w -> s.name.lowercase().contains(w) || s.abbr.lowercase() == w || s.abbr.lowercase().startsWith(w) }
         }
         for ((k, v) in langChips) styleChip(v, k == langFilter)
@@ -81,12 +84,18 @@ class SetPickerActivity : ComponentActivity() {
         status.text = when {
             all.isEmpty() -> status.text
             cur.isEmpty() -> "Now: any set. ${shownSets.size} sets shown."
-            else -> "Now: ${cur.substringAfter('|')} (${cur.substringBefore('|')}). ${shownSets.size} sets shown."
+            else -> "Now: ${cur.substringAfter('|')} (${if (cur.startsWith("JP|") && prefs.cardLang == "kr") "Korean" else cur.substringBefore('|')}). ${shownSets.size} sets shown." +
+                if (langFilter == "KR") " Korean sets use the Japanese set code and card numbers, so pick the Japanese name." else ""
         }
         (list.adapter as BaseAdapter).notifyDataSetChanged()
     }
 
     private fun choose(key: String) {
+        // Korean cards are matched to their Japanese printing: picking from the Korean list reads Korean cards.
+        if (key.startsWith("JP|")) {
+            if (langFilter == "KR") prefs.cardLang = "kr"
+            else if (langFilter == "JP" && prefs.cardLang == "kr") prefs.cardLang = "jp"
+        }
         prefs.setLock = key
         finish()
     }
@@ -142,7 +151,7 @@ class SetPickerActivity : ComponentActivity() {
         root.addView(search, LinearLayout.LayoutParams(-1, -2))
 
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(10f), 0, dp(6f)) }
-        for ((k, label) in listOf("" to "All", "EN" to "English", "JP" to "Japanese", "CN" to "Chinese")) {
+        for ((k, label) in listOf("" to "All", "EN" to "English", "JP" to "Japanese", "KR" to "Korean", "CN" to "Chinese")) {
             val c = chip(label) { langFilter = k; filter() }
             langChips[k] = c
             chips.addView(c, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(6f) })
@@ -165,7 +174,10 @@ class SetPickerActivity : ComponentActivity() {
                 override fun getItemId(i: Int) = i.toLong()
                 override fun getView(i: Int, convert: View?, parent: ViewGroup?): View {
                     val s = shownSets[i]
-                    val langName = when (s.lang) { "EN" -> "English"; "JP" -> "Japanese"; "CN" -> "Chinese"; else -> s.lang }
+                    val langName = when {
+                        langFilter == "KR" -> "Korean (same code and numbers as Japanese)"
+                        s.lang == "EN" -> "English"; s.lang == "JP" -> "Japanese"; s.lang == "CN" -> "Chinese"; else -> s.lang
+                    }
                     val code = if (s.abbr.isNotBlank()) "${s.abbr.uppercase()} · " else ""
                     return row(s.name, "$code$langName · ${s.cards} cards", s.key == prefs.setLock)
                 }

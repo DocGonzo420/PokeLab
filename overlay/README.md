@@ -24,14 +24,16 @@ Tap **Open the card show camera** in the app. The same text reader and the same 
 - **NM** sets a raw card's condition (LP 85%, MP 70%, HP 50%, DMG 35% of near mint, like Con Mode).
 - **Hold** keeps the card on screen while you talk; **Scan** reads the next one. **Other matches** picks another printing, and the pick stays while that card is in view.
 - **Add to stack** keeps a running list with the market total, offer and max for the whole pile. It's saved on the phone until you clear it.
-- The language button works as on the overlay (Auto, EN, JP, KR, CN). Korean and Chinese reference prices get no offer numbers and are left out of stack totals.
+- The language button works as on the overlay (Auto, EN, JP, KR, CN).
+- **Korean cards**: tap the language button until it says **KR**, or pick the set from the **Korean** list in the set picker. A Korean card is matched to its Japanese printing by set code and number (Korean sets use the same codes and numbers), and valued from that printing's price, since there's no Korean price source. It gets offer numbers (marked "from the Japanese price") and counts in stack totals. The setup screen has a "Korean cards, value as a % of the Japanese price" setting (100% by default) to lower that. With a Japanese set picked, the language button switches between JP and KR.
+- Chinese reference prices (the English printing's) get no offer numbers and are left out of stack totals.
 
 ## Picking the set by hand
 
 When you know which set the cards are from (a seller opening one set, a binder of one set, a number that's hard to read), pick it:
 
 - Camera: tap the set button at the top (it says **Any set**). Overlay: tap **Set** on the price card. Or use **Pick a set** on the setup screen.
-- Search by name or set code, or filter by English, Japanese or Chinese. Newest sets come first.
+- Search by name or set code, or filter by English, Japanese, Korean or Chinese. Newest sets come first. The Korean list shows the Japanese sets (Korean releases share their codes and numbers); picking from it reads Korean cards.
 - While a set is picked, only cards from that set match, in both the camera and the overlay. The card number on its own is enough, so a misread set total still finds the card, and a full number that fits one card in the set shows at once. A number with no name still waits for a second read.
 - Picking a set while a card is shown moves it to the same card in that set (same number and name, then same name, then same number), so you can fix the printing in one step.
 - The language follows the set (a Japanese set reads Japanese cards; Korean mode stays Korean). Pick **Any set** to go back to matching everything.
