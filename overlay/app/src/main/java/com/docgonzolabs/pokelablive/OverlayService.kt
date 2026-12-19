@@ -549,6 +549,15 @@ class OverlayService : Service() {
 
     /** Auto → EN → JP → KR → CN → Auto. */
     private fun nextLang() {
+        if (prefs.setLock.substringBefore('|', "") == "JP") {
+            // A Japanese set: Korean cards use the same set codes and numbers, so switch between the two.
+            prefs.cardLang = if (prefs.cardLang == "kr") "jp" else "kr"
+            langBtn.text = Prefs.langLabel(prefs.readLang)
+            lastSig = null
+            wh.post { pending = null }
+            setStatus(if (prefs.cardLang == "kr") "Korean cards from this set: Japanese printing's price for reference." else "Japanese cards from this set.")
+            return
+        }
         if (prefs.setLock.isNotEmpty()) {
             setStatus("The language follows the set you picked. Tap Set and pick Any set to change it.")
             return

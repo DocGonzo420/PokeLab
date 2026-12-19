@@ -20,6 +20,8 @@ class Valuation(
     val raw: Boolean,
     /** "CGC 9 ~$… · CGC 10 ~$… · estimate", or empty. */
     val graded: String = "",
+    /** A Korean card: valued from its Japanese printing, so it gets offers and counts in stack totals. */
+    val korean: Boolean = false,
 ) {
     companion object {
         fun of(m: Match, prefs: Prefs): Valuation {
@@ -58,7 +60,14 @@ class Valuation(
                     else -> "No price source for Chinese cards"
                 }
             } else if (m.korean) {
-                label = if (value != null) "Japanese printing's price, for reference (no Korean price source)" else "No price found"
+                // No Korean price source: value it from the Japanese printing, at the % set on the setup screen.
+                val k = prefs.showKoreanPercent
+                if (value != null && k != 100) value = value * k / 100.0
+                label = when {
+                    value == null -> "No price found"
+                    k == 100 -> "From the Japanese printing's price (no Korean price source)"
+                    else -> "$k% of the Japanese printing's price (no Korean price source)"
+                }
             }
 
             if (m.kind == Kind.NAME_ONLY) {
@@ -106,6 +115,7 @@ class Valuation(
                 unsure = unsure,
                 raw = m.kind == Kind.CARD || m.kind == Kind.NAME_ONLY,
                 graded = if (est == null || unsure) "" else Graded.line(est),
+                korean = m.korean && !p.isChinese,
             )
         }
 
