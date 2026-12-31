@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="description" content="Poke Lab Cover Lab: lay out Pokémon art, card art, frames and backgrounds on a binder cover, and print clean line work to trace and paint.">
+<meta name="theme-color" content="#0E1217">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="../icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Binder Covers">
+<title>Binder Covers · Poke Lab</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,600..800&family=Inter:wght@400;500;600&family=Luckiest+Guy&family=Bangers&family=Lilita+One&family=Bungee&family=Rubik+Mono+One&family=Pacifico&display=swap">
+<style>
+/* VOICE: a sign painter's assistant: plain steps, exact about sizes, honest that the tracing lines are a computer's guess.
+   IDEA: a cover laid out on a drafting table, ready to trace and paint.
+   PICTURE: the cover itself, big and pinned at the top, with controls scrolling past it.
+   COLOUR and TYPE: Poke Lab's ink and red; the art brings the colour. Archivo for headings, Inter for text.
+   LAYOUT: the cover pinned on top on a phone, on the left on a wide screen; one column of panels. */
+:root{
+  --bg:#ECEFF3;--surface:#fff;--sunk:#E2E6EC;--ink:#131920;--muted:#5A6572;--line:#D3D9E1;
+  --accent:#C9362B;--accent-ink:#fff;--focus:#2F6FEB;--good:#1F7A4D;--warn:#A35D00;--stage:#D6DBE2;
+  --f-d:"Archivo","Arial Narrow",system-ui,sans-serif;--f-b:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif;--r:12px;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--bg:#0E1217;--surface:#171C23;--sunk:#11161C;--ink:#E8ECF1;--muted:#98A3AF;--line:#2A323C;--accent:#EE5A4A;--accent-ink:#1A0B09;--focus:#7AA7FF;--good:#5CC38E;--warn:#E3A44A;--stage:#0A0D11;color-scheme:dark}}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 var(--f-b);overflow-x:clip}
+[hidden]{display:none!important}
+button,input,select{font:inherit;color:inherit}
+a{color:var(--focus)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
+.top{background:var(--bg);border-bottom:1px solid var(--line);padding:calc(10px + env(safe-area-inset-top,0px)) max(4vw,14px) 10px;display:flex;align-items:center;gap:10px}
+.top h1{margin:0;font:800 22px/1 var(--f-d);font-stretch:85%;flex:1}
+.top h1 small{font:500 13px var(--f-b);color:var(--muted);margin-left:6px}
+.top a{font-size:14px;font-weight:600;text-decoration:none;white-space:nowrap}
+.wrap{display:flex;flex-direction:column}
+.stage{position:sticky;top:0;z-index:5;background:var(--stage);border-bottom:1px solid var(--line);padding:8px 12px 10px;display:flex;flex-direction:column;align-items:center;gap:8px}
+.stagebar{width:100%;max-width:900px;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.dims{font:500 12px/1.3 var(--f-b);color:var(--muted);font-variant-numeric:tabular-nums}
+#fit{width:100%;display:flex;justify-content:center;align-items:center;height:min(40vh,620px)}
+@media (min-height:900px){#fit{height:min(50vh,620px)}}
+#sheet{position:relative;box-shadow:0 1px 2px rgba(0,0,0,.25),0 10px 28px rgba(0,0,0,.22);touch-action:none;background:#fff}
+#sheet canvas{display:block;position:absolute;inset:0;width:100%;height:100%}
+#busy{position:absolute;right:6px;bottom:6px;font:600 12px var(--f-b);background:rgba(0,0,0,.7);color:#fff;padding:3px 8px;border-radius:99px;pointer-events:none}
+main{max-width:620px;width:100%;margin:0 auto;padding:14px max(4vw,14px) calc(40px + env(safe-area-inset-bottom,0px));display:grid;gap:14px}
+@media (min-width:1000px){
+  .wrap{flex-direction:row;align-items:flex-start}
+  .stage{width:58vw;height:100vh;border-bottom:0;border-right:1px solid var(--line);justify-content:center}
+  #fit{height:calc(100vh - 90px)}
+  main{flex:1;max-width:none;height:100vh;overflow:auto;margin:0}
+}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:14px;display:grid;gap:12px}
+.panel h2{margin:0;font:800 20px/1.15 var(--f-d);font-stretch:85%}
+.panel h3{margin:4px 0 0;font:700 15px/1.2 var(--f-b)}
+.muted{color:var(--muted)}.small{font-size:13px}
+p{margin:0}
+input[type=search],input[type=text],input[type=number],select{width:100%;min-height:44px;padding:9px 12px;border:1px solid var(--line);border-radius:10px;background:var(--sunk);font-size:16px}
+.btn{min-height:44px;padding:9px 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-weight:600;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;text-decoration:none;color:var(--ink)}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.btn.small{min-height:36px;padding:6px 11px;font-size:14px}
+.btn.grow{flex:1 1 0;min-width:120px}
+.btn[disabled]{opacity:.5;cursor:default}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{min-height:40px;padding:6px 14px;border-radius:99px;border:1px solid var(--line);background:var(--sunk);font-size:14px;font-weight:600;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.stage .seg{gap:4px}.stage .seg button{min-height:34px;padding:3px 10px;font-size:12.5px;background:var(--surface)}
+.stage .note{font-size:12px;text-align:center}
+.stage .seg button[aria-pressed=true]{background:var(--ink)}
+.field{display:grid;gap:4px}.field>label,.field>span{font-size:13px;color:var(--muted);font-weight:500}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.slider{display:grid;grid-template-columns:110px 1fr 52px;gap:8px;align-items:center;font-size:14px}
+.slider span:last-child{text-align:right;font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+.slider input{width:100%}
+.check{display:flex;gap:10px;align-items:center;font-size:15px;min-height:36px;cursor:pointer}
+.check input{width:20px;height:20px}
+.chips{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (min-width:520px){.chips{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.chip{border:1px solid var(--line);background:transparent;border-radius:10px;padding:5px;cursor:pointer;font-size:13px;font-weight:600;display:grid;gap:4px;text-align:center}
+.chip canvas{width:100%;aspect-ratio:4/5;display:block;border-radius:6px;background:var(--sunk)}
+.chip[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.pals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (min-width:520px){.pals{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.pal{border:1px solid var(--line);border-radius:10px;padding:5px;background:transparent;cursor:pointer;display:grid;gap:4px}
+.pal .sw{display:flex;height:22px;border-radius:5px;overflow:hidden}
+.pal .sw i{flex:1}
+.pal .nm{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pal[aria-pressed=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.mix{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.mix label{display:grid;gap:2px;font-size:11px;color:var(--muted);text-align:center}
+.mix input{width:100%;height:44px;border:1px solid var(--line);border-radius:8px;padding:2px;background:var(--sunk)}
+.swpick{display:flex;gap:6px;flex-wrap:wrap}
+.swpick button{width:40px;height:40px;border-radius:50%;border:2px solid var(--line);cursor:pointer;padding:0;font:700 12px var(--f-b);color:transparent}
+.swpick button[aria-pressed=true]{box-shadow:0 0 0 3px var(--ink)}
+.swpick button.none{background:repeating-linear-gradient(45deg,var(--sunk) 0 6px,var(--surface) 6px 12px);color:var(--muted)}
+.grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;max-height:52vh;overflow:auto;padding:2px}
+@media (min-width:520px){.grid{grid-template-columns:repeat(5,minmax(0,1fr))}}
+.grid button{border:1px solid var(--line);border-radius:10px;background:var(--sunk);padding:4px;cursor:pointer;display:grid;gap:2px;font-size:11px;line-height:1.2;text-align:center}
+.grid img{width:100%;display:block;border-radius:6px}
+.grid.poke img{aspect-ratio:1;object-fit:contain;image-rendering:pixelated}
+.grid.cards img{aspect-ratio:63/88;object-fit:cover}
+.grid span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layers{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.layers li{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:var(--surface)}
+.layers li[aria-current=true]{border-color:var(--ink);box-shadow:0 0 0 2px var(--ink)}
+.layers li img,.layers li .ph{width:44px;height:44px;object-fit:contain;border-radius:6px;background:var(--sunk);display:grid;place-items:center;font:800 18px var(--f-d)}
+.layers li b{font-weight:600;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.layers li small{color:var(--muted);font-size:12px}
+.layers .acts{display:flex;gap:4px}
+.layers .acts button{width:36px;height:36px;border-radius:8px;border:1px solid var(--line);background:var(--sunk);cursor:pointer;font-size:15px}
+.sel{border-top:1px solid var(--line);padding-top:12px;display:grid;gap:10px}
+.chart{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}
+.chart div{display:flex;gap:8px;align-items:center;font-size:13px}
+.chart i{width:28px;height:28px;border-radius:6px;border:1px solid var(--line);flex:none;display:grid;place-items:center;font:700 12px var(--f-b);font-style:normal}
+.note{font-size:13px;color:var(--muted)}
+.warn{color:var(--warn)}
+.status{font-size:14px;min-height:1.4em}
+.designs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.designs div{border:1px solid var(--line);border-radius:10px;padding:5px;display:grid;gap:4px;font-size:12px}
+.designs img{width:100%;border-radius:6px;cursor:pointer;background:var(--sunk)}
+.designs .row{justify-content:space-between}
+.designs button{border:0;background:none;color:var(--focus);cursor:pointer;font-size:12px;padding:4px}
+details summary{cursor:pointer;font-weight:600;font-size:14px}
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Binder Covers<small>Poke Lab</small></h1>
+  <a href="../art/">Art Gallery</a>
+  <a href="../">Poke Lab</a>
+</header>
+<div class="wrap">
+  <div class="stage">
+    <div class="stagebar">
+      <div class="seg" id="views" role="group" aria-label="Show the cover as">
+        <button type="button" data-v="color">Colour</button>
+        <button type="button" data-v="paint">Paint colours</button>
+        <button type="button" data-v="lines">Lines</button>
+        <button type="button" data-v="numbers">Lines + numbers</button>
+      </div>
+      <span class="dims" id="dims"></span>
+    </div>
+    <div id="fit"><div id="sheet"><canvas id="cv"></canvas><canvas id="ov"></canvas><span id="busy" hidden>Working…</span></div></div>
+    <p class="note" id="hint">Tap a picture on the cover to pick it, drag to move it, pinch to resize and turn it.</p>
+  </div>
+  <main>
+    <section class="panel" aria-labelledby="h-size">
+      <h2 id="h-size">Cover size</h2>
+      <div class="field"><label for="size">Binder</label><select id="size"></select></div>
+      <div class="two">
+        <div class="field"><label for="cw">Width (inches)</label><input id="cw" type="number" inputmode="decimal" step="0.05" min="3" max="20"></div>
+        <div class="field"><label for="ch">Height (inches)</label><input id="ch" type="number" inputmode="decimal" step="0.05" min="3" max="24"></div>
+      </div>
+      <div class="slider"><span>Corner round</span><input id="corner" type="range" min="0" max="1.2" step="0.05"><span id="cornerV"></span></div>
+      <div class="slider"><span>Keep-clear edge</span><input id="safe" type="range" min="0" max="1.2" step="0.05"><span id="safeV"></span></div>
+      <p class="note">Measure the flat front of your cover. The dashed line on screen shows the keep-clear edge (zips and padding), and it isn't printed.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-poke">
+      <h2 id="h-poke">Pokémon</h2>
+      <input type="search" id="pq" placeholder="Search Pokémon, like Psyduck or 54" autocomplete="off">
+      <label class="check"><input type="checkbox" id="shiny"> Shiny colours</label>
+      <div class="grid poke" id="pres"></div>
+      <p class="note">Official artwork from PokeAPI. Tap one to put it on the cover; add as many as you like.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-cards">
+      <h2 id="h-cards">Card art</h2>
+      <div class="field"><label for="setq">Set</label><select id="setq"><option value="">Loading sets…</option></select></div>
+      <input type="search" id="cq" placeholder="Filter by name, or search every set" autocomplete="off">
+      <label class="check"><input type="checkbox" id="callsets"> Search every set</label>
+      <div class="grid cards" id="cres"></div>
+      <button class="btn small" type="button" id="cmore" hidden>Show more</button>
+      <p class="note">English cards from Poke Lab's catalogue. A card comes in cropped to its art box; change the crop or use the whole card in its settings.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-own">
+      <h2 id="h-own">Words and your own pictures</h2>
+      <div class="row"><input type="text" id="tt" placeholder="Words for the cover" style="flex:1 1 200px"><button class="btn" type="button" id="addText">Add words</button></div>
+      <label class="btn" style="justify-self:start">Add a picture from this device<input type="file" id="upl" accept="image/*" hidden></label>
+    </section>
+
+    <section class="panel" aria-labelledby="h-layers">
+      <h2 id="h-layers">On the cover</h2>
+      <p class="note" id="noLayers">Nothing yet. Add a Pokémon, a card or words above.</p>
+      <ul class="layers" id="layers"></ul>
+      <div class="sel" id="selBox" hidden></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-bg">
+      <h2 id="h-bg">Background</h2>
+      <div class="chips" id="bgs"></div>
+      <div class="row"><button class="btn small" type="button" id="reseed">New variation</button><span class="note" id="seedV"></span></div>
+      <div class="slider"><span>Amount</span><input id="bgCount" type="range" min="2" max="24" step="1"><span id="bgCountV"></span></div>
+      <div class="slider"><span>Size</span><input id="bgScale" type="range" min="0.4" max="2.5" step="0.05"><span id="bgScaleV"></span></div>
+      <div class="slider"><span>Turn</span><input id="bgAngle" type="range" min="-90" max="90" step="5"><span id="bgAngleV"></span></div>
+      <div class="slider"><span>Colours used</span><input id="bgK" type="range" min="1" max="6" step="1"><span id="bgKV"></span></div>
+      <label class="check"><input type="checkbox" id="bgSmooth"> Smooth blend on screen and colour prints (the tracing keeps the bands)</label>
+    </section>
+
+    <section class="panel" aria-labelledby="h-frame">
+      <h2 id="h-frame">Frame</h2>
+      <div class="chips" id="frames"></div>
+      <div class="slider"><span>Border</span><input id="frW" type="range" min="0.1" max="1.6" step="0.05"><span id="frWV"></span></div>
+      <div class="slider"><span>Window size</span><input id="frS" type="range" min="0.3" max="1" step="0.01"><span id="frSV"></span></div>
+      <div class="slider"><span>Window up/down</span><input id="frY" type="range" min="-0.3" max="0.3" step="0.01"><span id="frYV"></span></div>
+      <div class="slider"><span>Corner round</span><input id="frR" type="range" min="0" max="1.5" step="0.05"><span id="frRV"></span></div>
+      <div class="field"><span>Frame colour</span><div class="swpick" id="frBand"></div></div>
+      <div class="field"><span>Second colour</span><div class="swpick" id="frBand2"></div></div>
+      <div class="field"><span>Fill the window</span><div class="swpick" id="frFill"></div></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-col">
+      <h2 id="h-col">Colours</h2>
+      <div class="pals" id="pals"></div>
+      <div class="mix" id="mix"></div>
+      <div class="row">
+        <button class="btn small" type="button" id="fromArt">Use colours from the picked picture</button>
+        <button class="btn small" type="button" id="fromType">Use the picked Pokémon's type</button>
+      </div>
+      <p class="note" id="colStatus" role="status"></p>
+      <h3>Paint chart</h3>
+      <p class="note">Every colour the cover uses, numbered as on the Lines + numbers view. Near-identical colours share a number.</p>
+      <div class="chart" id="chart"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-print">
+      <h2 id="h-print">Print</h2>
+      <div class="field"><span>What to print</span><div class="seg" id="pWhat">
+        <button type="button" data-v="lines">Lines only</button>
+        <button type="button" data-v="numbers">Lines + numbers</button>
+        <button type="button" data-v="color">Colour</button>
+      </div></div>
+      <div class="field"><span>Trace</span><div class="seg" id="pTrace">
+        <button type="button" data-v="all">Everything</button>
+        <button type="button" data-v="art">Pokémon, cards and words</button>
+        <button type="button" data-v="bg">Background and frame</button>
+      </div></div>
+      <div class="field"><label for="paper">Paper</label><select id="paper">
+        <option value="actual">One sheet the size of the cover</option>
+        <option value="letter">Letter sheets, taped together</option>
+        <option value="a4">A4 sheets, taped together</option>
+        <option value="legal">Legal sheets, taped together</option>
+        <option value="tabloid">Tabloid (11 × 17) sheets</option>
+        <option value="a3">A3 sheets</option>
+      </select></div>
+      <p class="note" id="paperNote"></p>
+      <div class="slider"><span>Line thickness</span><input id="lineW" type="range" min="0.5" max="3" step="0.25"><span id="lineWV"></span></div>
+      <div class="field"><label for="dpi">Detail</label><select id="dpi">
+        <option value="150">150 dpi (quick)</option><option value="200">200 dpi</option><option value="300">300 dpi (sharpest, slow on phones)</option>
+      </select></div>
+      <label class="check"><input type="checkbox" id="mirror"> Print it mirrored (for transfer methods that flip the drawing)</label>
+      <label class="check"><input type="checkbox" id="pChart"> Add a paint chart page</label>
+      <label class="check"><input type="checkbox" id="pColor"> Add a colour reference page</label>
+      <div class="row">
+        <button class="btn primary grow" type="button" id="savePdf">Save PDF</button>
+        <button class="btn grow" type="button" id="savePng">Save picture</button>
+      </div>
+      <p class="status" id="pStatus" role="status"></p>
+      <p class="note">Print the PDF at 100% (Actual size), not Fit to page. Each sheet has a 1 inch square to check the size with a ruler before you trace.</p>
+    </section>
+
+    <section class="panel" aria-labelledby="h-mine">
+      <h2 id="h-mine">My covers</h2>
+      <div class="row"><input type="text" id="dname" placeholder="Name this cover" style="flex:1 1 180px"><button class="btn" type="button" id="saveDesign">Save</button></div>
+      <p class="note">Saved in this browser only. Your work so far is kept between visits too.</p>
+      <div class="designs" id="designs"></div>
+      <button class="btn small" type="button" id="newCover" style="justify-self:start">Start a new cover</button>
+    </section>
+  </main>
+</div>
+<script src="calc.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
